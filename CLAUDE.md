@@ -83,7 +83,10 @@ Frontend layers: `api/` → `domain/` → `realtime/` → `pages/` and `componen
 
 <!-- Fill in during M0 and keep up to date. -->
 - Start database: `docker compose up db`
-- Backend tests: `...`
-- Backend lint/type check: `...`
-- Frontend dev server: `...`
-- Frontend tests: `...`
+- Backend tests (from `backend/`, database running): `.\.venv\Scripts\pytest`
+- Backend lint/type check (from `backend/`): `.\.venv\Scripts\ruff check .`, `.\.venv\Scripts\ruff format --check .`, `.\.venv\Scripts\mypy`
+- Backend dev server (from `backend/`): `.\.venv\Scripts\flask --app app run --port 8000`
+- Frontend dev server (from `frontend/`): `npm run dev` (http://localhost:5173, proxies `/api` to the backend)
+- Frontend tests (from `frontend/`): `npm test`
+- Frontend lint/type check (from `frontend/`): `npm run lint`, `npm run format:check`, `npm run typecheck`
+- On macOS/Linux use `.venv/bin/` instead of `.\.venv\Scripts\`.

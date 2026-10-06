@@ -1,0 +1,61 @@
+# CommentDocs
+
+Upload plain-text documents, share them, and comment on selected passages, with comments
+appearing for every viewer in real time. Flask + PostgreSQL backend, React + TypeScript frontend.
+
+> Work in progress: this README is a stub. The full version (architecture, deployment, screenshots)
+> is written in milestone M11. The specification is in [docs/requirements.md](docs/requirements.md)
+> and the build plan in [docs/implementation-plan.md](docs/implementation-plan.md).
+
+## Prerequisites
+
+Docker (with Compose), Python 3.12 and Node.js 22 or newer.
+
+## First-time setup
+
+```powershell
+Copy-Item .env.example .env        # then replace the placeholder secrets
+docker compose up db -d --wait     # PostgreSQL on 127.0.0.1:5432
+
+cd backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
+
+cd ..\frontend
+npm install
+```
+
+On macOS or Linux use `cp`, `python3.12` and `.venv/bin/` instead.
+
+## Run in development
+
+```powershell
+docker compose up db                                  # database
+cd backend; .\.venv\Scripts\flask --app app run --port 8000
+cd frontend; npm run dev                              # http://localhost:5173
+```
+
+`http://localhost:5173/api/v1/health` should answer `{"status": "ok"}` through the Vite proxy.
+
+## Tests and checks
+
+The database container must be running for the backend tests.
+
+```powershell
+# Backend (from backend/)
+.\.venv\Scripts\pytest
+.\.venv\Scripts\ruff check .
+.\.venv\Scripts\ruff format --check .
+.\.venv\Scripts\mypy
+
+# Frontend (from frontend/)
+npm test
+npm run lint
+npm run format:check
+npm run typecheck
+```
+
+## Configuration
+
+Every setting comes from an environment variable; [.env.example](.env.example) lists them all.
+Never commit `.env`.

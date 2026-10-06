@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest==9.1.1
+ruff==0.16.10
+mypy==2.4.0
+# Lets `flask run` and the tests read the repository's .env file during local development.
+python-dotenv==1.2.4

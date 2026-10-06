@@ -1,0 +1,6 @@
+# Loaded automatically in local development. Never used on the server.
+services:
+  db:
+    ports:
+      # Bound to localhost so the database is not reachable from the local network.
+      - "127.0.0.1:5432:5432"
