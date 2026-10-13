@@ -37,6 +37,16 @@ cd frontend; npm run dev                              # http://localhost:5173
 
 `http://localhost:5173/api/v1/health` should answer `{"status": "ok"}` through the Vite proxy.
 
+## Database migrations
+
+Run from `backend/` with the database container running. The schema changes only through
+Alembic migrations, never by editing tables by hand.
+
+```powershell
+.\.venv\Scripts\alembic upgrade head      # create or update the schema
+.\.venv\Scripts\alembic downgrade base    # remove everything
+```
+
 ## Tests and checks
 
 The database container must be running for the backend tests.

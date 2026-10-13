@@ -5,49 +5,60 @@ from collections.abc import Iterator
 
 import psycopg
 import pytest
+from alembic import command
 from dotenv import load_dotenv
 from flask import Flask
 from flask.testing import FlaskClient
 from psycopg import sql
-from sqlalchemy.engine import URL, make_url
+from sqlalchemy import Engine
 
 from app import create_app
+from app.repositories.sqlalchemy_persistence.database_engine import create_database_engine
+from app.repositories.sqlalchemy_persistence.sqlalchemy_unit_of_work import (
+    SqlAlchemyUnitOfWorkFactory,
+)
+from app.repositories.unit_of_work import UnitOfWorkFactory
 from app.settings import Settings
-from tests.database_helpers import to_libpq_conninfo
+from tests.database_helpers import (
+    build_alembic_config,
+    drop_database,
+    recreate_empty_database,
+    to_libpq_conninfo,
+    with_database_name_suffix,
+)
 
 # Searches upward from the working directory, so the repository's .env is found
 # whether pytest runs from the repository root or from backend/.
 load_dotenv()
 
-# Created once per run; the PostgreSQL maintenance database is where CREATE DATABASE must run.
-_MAINTENANCE_DATABASE_NAME = "postgres"
 # Tables that survive between tests because they describe the schema, not test data.
 _PRESERVED_TABLE_NAMES = ("alembic_version",)
+_MIGRATION_DATABASE_SUFFIX = "_migration"
 
 
 @pytest.fixture(scope="session")
 def test_database_url() -> Iterator[str]:
-    """Creates an empty test database for the whole run and drops it afterwards."""
+    """An empty, unmigrated database for the whole run, dropped afterwards."""
     database_url = os.environ.get("TEST_DATABASE_URL", "").strip()
     if not database_url:
         pytest.fail("TEST_DATABASE_URL is not set; copy .env.example to .env.")
 
-    parsed_url = make_url(database_url)
-    test_database_name = parsed_url.database
-    if not test_database_name:
-        pytest.fail("TEST_DATABASE_URL must name a database.")
-
-    with _connect_to_maintenance_database(parsed_url) as connection:
-        _recreate_database(connection, test_database_name)
+    recreate_empty_database(database_url)
     yield database_url
-    with _connect_to_maintenance_database(parsed_url) as connection:
-        _drop_database(connection, test_database_name)
+    drop_database(database_url)
+
+
+@pytest.fixture(scope="session")
+def migrated_database_url(test_database_url: str) -> str:
+    """The test database brought to the latest schema once, as the real deployment does."""
+    command.upgrade(build_alembic_config(test_database_url), "head")
+    return test_database_url
 
 
 @pytest.fixture
-def clean_database_url(test_database_url: str) -> str:
-    """The test database with every table emptied, so tests never see each other's data."""
-    with psycopg.connect(to_libpq_conninfo(test_database_url), autocommit=True) as connection:
+def clean_database_url(migrated_database_url: str) -> str:
+    """The migrated database with every table emptied, so tests never see each other's data."""
+    with psycopg.connect(to_libpq_conninfo(migrated_database_url), autocommit=True) as connection:
         table_names = [
             row[0]
             for row in connection.execute(
@@ -60,7 +71,28 @@ def clean_database_url(test_database_url: str) -> str:
             connection.execute(
                 sql.SQL("TRUNCATE {} RESTART IDENTITY CASCADE").format(quoted_table_names)
             )
-    return test_database_url
+    return migrated_database_url
+
+
+@pytest.fixture
+def migration_test_database_url(test_database_url: str) -> Iterator[str]:
+    """A separate empty database, so migration tests never disturb the shared one."""
+    database_url = with_database_name_suffix(test_database_url, _MIGRATION_DATABASE_SUFFIX)
+    recreate_empty_database(database_url)
+    yield database_url
+    drop_database(database_url)
+
+
+@pytest.fixture
+def database_engine(clean_database_url: str) -> Iterator[Engine]:
+    engine = create_database_engine(clean_database_url)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def unit_of_work_factory(database_engine: Engine) -> UnitOfWorkFactory:
+    return SqlAlchemyUnitOfWorkFactory(database_engine)
 
 
 @pytest.fixture
@@ -79,21 +111,3 @@ def flask_app(test_settings: Settings) -> Flask:
 @pytest.fixture
 def api_client(flask_app: Flask) -> FlaskClient:
     return flask_app.test_client()
-
-
-def _connect_to_maintenance_database(
-    test_database_parsed_url: URL,
-) -> psycopg.Connection[tuple[object, ...]]:
-    maintenance_url = test_database_parsed_url.set(database=_MAINTENANCE_DATABASE_NAME)
-    return psycopg.connect(to_libpq_conninfo(maintenance_url), autocommit=True)
-
-
-def _recreate_database(connection: psycopg.Connection[tuple[object, ...]], name: str) -> None:
-    _drop_database(connection, name)
-    connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-
-
-def _drop_database(connection: psycopg.Connection[tuple[object, ...]], name: str) -> None:
-    connection.execute(
-        sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name))
-    )

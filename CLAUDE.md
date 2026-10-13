@@ -28,10 +28,20 @@ real-time events.
 Backend layers: controllers → services → repositories.
 - Controllers: parse/validate requests (pydantic), call one service, serialize.
   No business rules, no database access.
-- Services: all business rules and permission checks. No Flask or SQLAlchemy
-  imports. Dependencies injected through constructors.
+- Services: all business rules and permission checks, including every check on
+  data (uniqueness, existence, ranges, who may do what). Views that combine
+  several tables (a comment with its author's name, a document with its owner)
+  are built here with extra repository calls. No Flask or SQLAlchemy imports.
+  Dependencies injected through constructors.
 - Repositories: the only code that uses SQLAlchemy. Return domain dataclasses,
-  never ORM objects.
+  never ORM objects. They perform simple operations that mirror their table:
+  no business rules, no savepoints, no joins that build views. Database
+  constraints are only a safety net: a violation raises
+  `DatabaseConstraintViolationError` with the constraint name, and the
+  transaction is then rolled back, never reused.
+- Constraint and index names live in `domain/constraint_names.py`. Every
+  constraint and index has an explicit name; compare `constraint_name` with
+  those constants, never with string literals.
 - Concrete implementations are chosen only in the composition root.
 - Permission decisions live in `DocumentAccessPolicy`.
 - Errors: raise domain exceptions with stable error codes; one handler maps
@@ -63,12 +73,23 @@ Frontend layers: `api/` → `domain/` → `realtime/` → `pages/` and `componen
 - Python: type hints everywhere; ruff and mypy must pass.
 - TypeScript: strict mode, no `any`; ESLint and Prettier must pass.
 - No magic numbers: use named constants or configuration.
+- Avoid deprecated constructs (language, standard library, third-party). mypy
+  runs with the `deprecated` error code and pytest turns `DeprecationWarning`
+  into an error; treat a deprecation shown by the editor as a defect too.
+- A comment above a database query describes exactly the single statement
+  right below it, filters, joins and ordering included. Never build one query
+  across several statements.
 
 ## Testing
 
 - Every business rule gets a test. Service tests use fakes
   (`InMemoryEventBroadcaster`, fake `Clock`, fake repositories).
 - Repository and API tests run against a real PostgreSQL test database.
+  Repository tests cover only simple table-level operations and the named
+  constraints; business rules are tested in the services.
+- Every value an assertion compares against must be set explicitly in that
+  test's preparation, never inherited from a helper's default, so a reader does
+  not have to look up the helper.
 - Frontend domain logic (`domain/`) is unit-tested with Vitest.
 
 ## Never
@@ -85,6 +106,7 @@ Frontend layers: `api/` → `domain/` → `realtime/` → `pages/` and `componen
 - Start database: `docker compose up db`
 - Backend tests (from `backend/`, database running): `.\.venv\Scripts\pytest`
 - Backend lint/type check (from `backend/`): `.\.venv\Scripts\ruff check .`, `.\.venv\Scripts\ruff format --check .`, `.\.venv\Scripts\mypy`
+- Database migrations (from `backend/`): `.\.venv\Scripts\alembic upgrade head` / `alembic downgrade base`
 - Backend dev server (from `backend/`): `.\.venv\Scripts\flask --app app run --port 8000`
 - Frontend dev server (from `frontend/`): `npm run dev` (http://localhost:5173, proxies `/api` to the backend)
 - Frontend tests (from `frontend/`): `npm test`

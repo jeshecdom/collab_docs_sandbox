@@ -8,6 +8,10 @@ extend-exclude = [".venv"]
 # N: naming, SIM: simplifications, PL: pylint rules that catch magic numbers (PLR2004).
 select = ["E", "F", "I", "B", "UP", "N", "SIM", "PLR2004"]
 
+[tool.ruff.lint.isort]
+# The local alembic/ directory would otherwise make ruff treat the library as first-party.
+known-third-party = ["alembic"]
+
 [tool.ruff.lint.per-file-ignores]
 # Tests compare against literal expected values on purpose.
 "tests/**" = ["PLR2004"]
@@ -15,8 +19,12 @@ select = ["E", "F", "I", "B", "UP", "N", "SIM", "PLR2004"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["app", "tests"]
+# Reports uses of anything marked @deprecated in the libraries and the standard library.
+enable_error_code = ["deprecated"]
+files = ["app", "alembic", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# A deprecated construct must fail the run instead of scrolling past as a warning.
+filterwarnings = ["error::DeprecationWarning", "error::PendingDeprecationWarning"]

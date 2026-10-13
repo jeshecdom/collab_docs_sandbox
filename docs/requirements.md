@@ -68,6 +68,7 @@ Documents are immutable plain-text files: once uploaded, their content never cha
 | Rule | Error code |
 | --- | --- |
 | Extension is not `.txt` | `invalid_file_type` |
+| Filename (including the extension) longer than 255 characters | `filename_too_long` (details: length, maximum) |
 | Content is not valid UTF-8 | `invalid_encoding` |
 | File is empty | `empty_file` |
 | More than 1000 lines | `too_many_lines` (details: line count, maximum) |
@@ -395,7 +396,7 @@ When edited, `last_edited_by` is `{ "user_id": …, "username": … }`.
 | Signup | 400 `invalid_username`, 400 `invalid_password`, 409 `username_taken` |
 | Login | 401 `invalid_credentials` |
 | Refresh | 401 `invalid_refresh_token` |
-| Upload | 400 `invalid_file_type`, `invalid_encoding`, `empty_file`, `too_many_lines`, `line_too_long`; 413 `file_too_large` |
+| Upload | 400 `invalid_file_type`, `filename_too_long`, `invalid_encoding`, `empty_file`, `too_many_lines`, `line_too_long`; 413 `file_too_large` |
 | Share | 400 `unknown_username`, 400 `cannot_share_with_owner`, 409 `already_shared` |
 | Create comment | 400 `invalid_range`, 400 `selection_mismatch`, 400 `invalid_comment_body` |
 | Edit comment | 400 `invalid_comment_body`, 403 `not_allowed` |

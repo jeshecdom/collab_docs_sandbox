@@ -1,0 +1,3 @@
+# Keep LF in the working tree on every platform: Prettier, ruff, shell scripts and the Linux
+# containers all expect it, and Git for Windows would otherwise convert to CRLF on checkout.
+* text=auto eol=lf
