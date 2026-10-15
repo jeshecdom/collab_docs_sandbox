@@ -24,6 +24,14 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import CHAR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from app.domain.constants import (
+    COMMENT_BODY_MAX_LENGTH,
+    COMMENT_BODY_MIN_LENGTH,
+    DOCUMENT_TITLE_MAX_LENGTH,
+    TOKEN_HASH_LENGTH,
+    USERNAME_MAX_LENGTH,
+    USERNAME_PATTERN,
+)
 from app.domain.constraint_names import (
     COMMENT_BODY_LENGTH_CHECK,
     COMMENT_OFFSETS_ORDERED_CHECK,
@@ -31,12 +39,6 @@ from app.domain.constraint_names import (
     USERNAME_PATTERN_CHECK,
     USERNAME_UNIQUE_IGNORING_CASE_INDEX,
 )
-
-USERNAME_MAX_LENGTH = 20
-DOCUMENT_TITLE_MAX_LENGTH = 255
-COMMENT_BODY_MIN_LENGTH = 1
-COMMENT_BODY_MAX_LENGTH = 2000
-TOKEN_HASH_LENGTH = 64
 
 # Names make database errors readable. Primary keys, foreign keys, plain indexes and the
 # refresh token hash uniqueness get theirs from this convention; every other name is set
@@ -64,7 +66,7 @@ def _timestamp_column(*, nullable: bool = False) -> Mapped[datetime]:
 class UserRecord(Base):
     __tablename__ = "users"
     __table_args__ = (
-        CheckConstraint("username ~ '^[A-Za-z0-9_-]{1,20}$'", name=USERNAME_PATTERN_CHECK),
+        CheckConstraint(f"username ~ '^{USERNAME_PATTERN}$'", name=USERNAME_PATTERN_CHECK),
     )
 
     user_id: Mapped[int] = _identity_primary_key()

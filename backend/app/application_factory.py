@@ -6,6 +6,7 @@ from flask import Flask
 
 from app.container import build_application_container
 from app.controllers import register_controllers
+from app.controllers.application_container_access import CONTAINER_EXTENSION_KEY
 from app.settings import Settings
 
 
@@ -15,7 +16,7 @@ def create_app(settings: Settings | None = None) -> Flask:
 
     flask_app = Flask(__name__)
     flask_app.config["MAX_CONTENT_LENGTH"] = resolved_settings.max_upload_bytes
-    flask_app.extensions["container"] = build_application_container(resolved_settings)
+    flask_app.extensions[CONTAINER_EXTENSION_KEY] = build_application_container(resolved_settings)
 
     register_controllers(flask_app)
     return flask_app

@@ -287,6 +287,7 @@ All endpoints live under `/api/v1` and exchange JSON with `snake_case` keys, exc
 - Every endpoint except `/auth/*` and `/health` requires `Authorization: Bearer <access_token>`.
 - Timestamps are ISO 8601 in UTC, for example `"2026-10-05T09:30:00Z"`.
 - A user who cannot see a document at all gets 404, so its existence is not revealed. A viewer who attempts an action they are not allowed to perform gets 403.
+- A request body must have the shape the endpoint documents. Endpoints with a JSON body require a JSON object in which every documented field is present and has the documented type; the file upload requires the multipart field `file`. Otherwise the server answers 400 `invalid_request_body`, with `details` listing the offending fields, for example `{ "fields": ["password"] }`, or `{}` when the body is not a JSON object at all (including invalid JSON). Unknown extra fields are ignored. A field that is present with the right type is then checked by the endpoint's own rules, so an empty `username` on signup is reported as `invalid_username`, not as `invalid_request_body`. Endpoints that document no body (`/auth/refresh`, `/auth/logout`, and every `GET` and `DELETE`) ignore any body they receive.
 - Every error uses one format:
 
 ```json
@@ -304,7 +305,7 @@ All endpoints live under `/api/v1` and exchange JSON with `snake_case` keys, exc
 | 200 | Success with body |
 | 201 | Created |
 | 204 | Success, no body |
-| 400 | Invalid input (`code` says which rule) |
+| 400 | Invalid input (`code` says which rule), or `invalid_request_body` when the body does not have the documented shape |
 | 401 | Not authenticated: `missing_token`, `invalid_token`, `token_expired`, `invalid_credentials`, `invalid_refresh_token` |
 | 403 | `not_allowed` |
 | 404 | `document_not_found`, `comment_not_found` |

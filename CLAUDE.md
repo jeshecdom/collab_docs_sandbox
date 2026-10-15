@@ -42,7 +42,10 @@ Backend layers: controllers → services → repositories.
 - Constraint and index names live in `domain/constraint_names.py`. Every
   constraint and index has an explicit name; compare `constraint_name` with
   those constants, never with string literals.
-- Concrete implementations are chosen only in the composition root.
+- Concrete implementations are chosen only in the composition root. Implementations of
+  service interfaces that wrap an external library (Argon2, JWT, clock, hashing) live in
+  `services/infrastructure/`, next to the interfaces, as repositories do in
+  `repositories/sqlalchemy_persistence/`.
 - Permission decisions live in `DocumentAccessPolicy`.
 - Errors: raise domain exceptions with stable error codes; one handler maps
   them to the JSON error format in the spec.
@@ -73,6 +76,17 @@ Frontend layers: `api/` → `domain/` → `realtime/` → `pages/` and `componen
 - Python: type hints everywhere; ruff and mypy must pass.
 - TypeScript: strict mode, no `any`; ESLint and Prettier must pass.
 - No magic numbers: use named constants or configuration.
+- Constants, by what they express:
+  - A business rule (a size limit, a format, anything that restricts what a domain
+    object may hold) lives in `backend/app/domain/constants.py`, has no leading
+    underscore, and is imported from there by everything that applies the rule: services,
+    ORM models, tests. Never write the same rule twice.
+  - A technical constant used by one module only (an algorithm name, a cookie name, a
+    byte count of a generator) stays in that module and starts with `_`.
+  - A technical constant shared by several modules of one layer stays public, in a small
+    module of that layer (for example `controllers/url_prefixes.py`).
+  - Defaults of environment-configurable values stay in `settings.py`.
+  If it is unclear which kind a constant is, ask before moving it.
 - Avoid deprecated constructs (language, standard library, third-party). mypy
   runs with the `deprecated` error code and pytest turns `DeprecationWarning`
   into an error; treat a deprecation shown by the editor as a defect too.

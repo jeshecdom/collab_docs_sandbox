@@ -1,0 +1,2 @@
+API_V1_URL_PREFIX = "/api/v1"
+AUTH_URL_PREFIX = f"{API_V1_URL_PREFIX}/auth"

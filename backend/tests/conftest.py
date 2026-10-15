@@ -34,6 +34,8 @@ load_dotenv()
 # Tables that survive between tests because they describe the schema, not test data.
 _PRESERVED_TABLE_NAMES = ("alembic_version",)
 _MIGRATION_DATABASE_SUFFIX = "_migration"
+# At least 32 bytes, which HS256 needs for the signing key to count as strong.
+TEST_JWT_SECRET_KEY = "test-only-secret-key-of-at-least-32-bytes"
 
 
 @pytest.fixture(scope="session")
@@ -99,7 +101,10 @@ def unit_of_work_factory(database_engine: Engine) -> UnitOfWorkFactory:
 def test_settings() -> Settings:
     # Placeholder URL: tests that need a real database use `clean_database_url` instead.
     return Settings.from_environment(
-        {"DATABASE_URL": "postgresql+psycopg://unused/unused", "JWT_SECRET_KEY": "test-only-secret"}
+        {
+            "DATABASE_URL": "postgresql+psycopg://unused/unused",
+            "JWT_SECRET_KEY": TEST_JWT_SECRET_KEY,
+        }
     )
 
 
