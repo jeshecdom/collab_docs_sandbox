@@ -46,6 +46,22 @@ class ConflictError(DomainError):
     """The request conflicts with data that already exists."""
 
 
+class NotFoundError(DomainError):
+    """The thing asked for does not exist, or the caller may not know that it exists."""
+
+
+class PermissionDeniedError(DomainError):
+    """The caller can see the thing but may not perform this action on it."""
+
+    error_code = "not_allowed"
+
+
+class FileTooLargeError(DomainError):
+    """The request body exceeds the upload limit."""
+
+    error_code = "file_too_large"
+
+
 class InvalidRequestBodyError(InvalidInputError):
     """The body is not the JSON object the endpoint expects: it is not JSON, not an object,
     or a field is missing or has the wrong type. Rules on the values themselves, such as the
@@ -86,3 +102,58 @@ class InvalidTokenError(NotAuthenticatedError):
 
 class TokenExpiredError(NotAuthenticatedError):
     error_code = "token_expired"
+
+
+class DocumentNotFoundError(NotFoundError):
+    """Also raised when the document exists but the caller cannot view it, so a document's
+    existence is not revealed to users without access (spec section 11)."""
+
+    error_code = "document_not_found"
+
+
+class UserNotFoundError(NotFoundError):
+    """A user that rows refer to no longer exists. Users cannot be deleted in v1, so this only
+    happens once a later version allows it, when a user is deleted while a request that
+    involves them is running."""
+
+    error_code = "user_not_found"
+
+
+class UploadValidationError(InvalidInputError):
+    """An uploaded file breaks one of the rules of FR-D2. Subclasses carry the specific code."""
+
+
+class InvalidFileTypeError(UploadValidationError):
+    error_code = "invalid_file_type"
+
+
+class FilenameTooLongError(UploadValidationError):
+    error_code = "filename_too_long"
+
+
+class InvalidEncodingError(UploadValidationError):
+    error_code = "invalid_encoding"
+
+
+class EmptyFileError(UploadValidationError):
+    error_code = "empty_file"
+
+
+class TooManyLinesError(UploadValidationError):
+    error_code = "too_many_lines"
+
+
+class LineTooLongError(UploadValidationError):
+    error_code = "line_too_long"
+
+
+class UnknownUsernameError(InvalidInputError):
+    error_code = "unknown_username"
+
+
+class CannotShareWithOwnerError(InvalidInputError):
+    error_code = "cannot_share_with_owner"
+
+
+class AlreadySharedError(ConflictError):
+    error_code = "already_shared"

@@ -12,6 +12,10 @@ from app.repositories.sqlalchemy_persistence.sqlalchemy_unit_of_work import (
 )
 from app.repositories.unit_of_work import UnitOfWorkFactory
 from app.services.auth_service import AuthService
+from app.services.document_access_policy import DocumentAccessPolicy
+from app.services.document_service import DocumentService
+from app.services.document_sharing_service import DocumentSharingService
+from app.services.document_upload_validator import DocumentUploadValidator
 from app.services.infrastructure.argon2_password_hasher import Argon2PasswordHasher
 from app.services.infrastructure.jwt_access_token_issuer import JwtAccessTokenIssuer
 from app.services.infrastructure.secure_refresh_token_generator import (
@@ -28,6 +32,8 @@ class ApplicationContainer:
     settings: Settings
     unit_of_work_factory: UnitOfWorkFactory
     auth_service: AuthService
+    document_service: DocumentService
+    document_sharing_service: DocumentSharingService
 
 
 def build_application_container(settings: Settings) -> ApplicationContainer:
@@ -49,8 +55,25 @@ def build_application_container(settings: Settings) -> ApplicationContainer:
         clock=clock,
         refresh_token_lifetime=timedelta(days=settings.refresh_token_lifetime_days),
     )
+    document_access_policy = DocumentAccessPolicy()
+    document_service = DocumentService(
+        unit_of_work_factory=unit_of_work_factory,
+        upload_validator=DocumentUploadValidator(
+            max_document_lines=settings.max_document_lines,
+            max_line_length=settings.max_line_length,
+        ),
+        access_policy=document_access_policy,
+        clock=clock,
+    )
+    document_sharing_service = DocumentSharingService(
+        unit_of_work_factory=unit_of_work_factory,
+        access_policy=document_access_policy,
+        clock=clock,
+    )
     return ApplicationContainer(
         settings=settings,
         unit_of_work_factory=unit_of_work_factory,
         auth_service=auth_service,
+        document_service=document_service,
+        document_sharing_service=document_sharing_service,
     )

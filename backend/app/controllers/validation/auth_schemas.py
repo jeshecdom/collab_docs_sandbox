@@ -1,5 +1,6 @@
 from pydantic import BaseModel, ConfigDict
 
+from app.controllers.validation.user_schemas import UserSummaryResponse
 from app.domain.authentication_session import AuthenticationSession
 
 
@@ -11,11 +12,6 @@ class CredentialsRequest(BaseModel):
 
     username: str
     password: str
-
-
-class UserSummaryResponse(BaseModel):
-    user_id: int
-    username: str
 
 
 class LoginResponse(BaseModel):

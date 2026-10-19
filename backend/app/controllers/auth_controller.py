@@ -3,9 +3,9 @@ from http import HTTPStatus
 from flask import Blueprint, Response, jsonify, make_response, request
 
 from app.controllers.application_container_access import get_application_container
-from app.controllers.auth_schemas import CredentialsRequest, LoginResponse
 from app.controllers.refresh_token_cookie import RefreshTokenCookie
-from app.controllers.request_parsing import parse_json_request_body
+from app.controllers.validation.auth_schemas import CredentialsRequest, LoginResponse
+from app.controllers.validation.request_parsing import parse_json_request_body
 from app.domain.authentication_session import AuthenticationSession
 
 auth_blueprint = Blueprint("auth", __name__)

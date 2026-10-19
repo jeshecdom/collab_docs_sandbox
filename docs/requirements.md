@@ -77,7 +77,15 @@ Documents are immutable plain-text files: once uploaded, their content never cha
 
 Characters are counted as Unicode code points. The frontend file picker accepts only `.txt` but performs no other validation; the server is the single source of truth.
 
-**FR-D3 Normalization.** Before storing, the server converts all CRLF and CR line endings to LF. Offsets always refer to this normalized text.
+The rules are checked in the order of the table, so a file that breaks several of them is always reported with the first one. Details of each rule:
+
+- **Extension:** `.txt` is matched ignoring letter case, so `NOTES.TXT` is accepted. A filename containing a NUL character also gets `invalid_file_type`, because the database cannot store it.
+- **Encoding:** a NUL character (U+0000) in the content gets `invalid_encoding`, because it is valid UTF-8 but the database cannot store it.
+- **Empty:** a file is empty when nothing remains of its content after normalization (FR-D3). A file that contains only a line break is not empty.
+- **Lines:** lines are separated only by LF (after normalization). A final LF ends the last line and does not start another one, so `a\nb\n` has two lines. Other characters that some tools treat as line breaks (form feed, vertical tab, U+0085, U+2028, U+2029) do not separate lines. A line's length does not include its line break.
+- **Error details:** `filename_too_long` has `{ "length": 256, "max_length": 255 }`, `too_many_lines` has `{ "line_count": 1001, "max_lines": 1000 }`, `line_too_long` has `{ "line_number": 214, "length": 612, "max_length": 500 }` (line numbers start at 1), and `file_too_large` has `{ "max_bytes": 2097152 }`.
+
+**FR-D3 Normalization.** Before storing, the server removes a leading byte-order mark (U+FEFF), if there is one, and converts all CRLF and CR line endings to LF. Offsets always refer to this normalized text. The byte-order mark is removed because browsers drop it when they decode the text, so keeping it would shift every offset the client computes by one.
 
 **FR-D4 Welcome page lists.** The welcome page shows two lists: "Your documents" and "Shared with you". Each entry shows the title, owner, upload date and comment count. Clicking an entry opens the document.
 
@@ -101,7 +109,7 @@ Only the owner manages access, from a Share dialog opened next to each owned doc
 
 **FR-S2 See access.** The dialog lists every collaborator with the date access was granted.
 
-**FR-S3 Revoke.** The owner can revoke a collaborator's access. That user's existing comments remain on the document. If the user has the document open, they are notified and returned to the welcome page.
+**FR-S3 Revoke.** The owner can revoke a collaborator's access. That user's existing comments remain on the document. If the user has the document open, they are notified and returned to the welcome page. Revoking is idempotent: if the user has no access, the request still succeeds with 204 and changes nothing, because the end state is what the owner asked for.
 
 **FR-S4 Equal rights.** All collaborators have the same rights: read the document, read all comments, and post comments. Collaborators cannot share or re-share.
 
@@ -285,8 +293,11 @@ All endpoints live under `/api/v1` and exchange JSON with `snake_case` keys, exc
 **Conventions.**
 
 - Every endpoint except `/auth/*` and `/health` requires `Authorization: Bearer <access_token>`.
-- Timestamps are ISO 8601 in UTC, for example `"2026-10-05T09:30:00Z"`.
+- Timestamps are ISO 8601 in UTC with whole seconds, for example `"2026-10-05T09:30:00Z"`.
 - A user who cannot see a document at all gets 404, so its existence is not revealed. A viewer who attempts an action they are not allowed to perform gets 403.
+- An id in a path that no row can have, such as `0`, a negative number or a number beyond the range of the database's `BIGINT`, is treated like an id that does not exist: a document id gets 404 `document_not_found`, and revoking the share of such a user id succeeds with 204 (FR-S3).
+- `user_not_found` is returned when a user that a request involves, such as a document's owner, is deleted while the request is running. It cannot happen in v1, where accounts are never deleted (FR-A7), and exists so that a later version can delete users without turning that race into a generic server error.
+- The web framework's own errors use the same JSON format as every other error, never an HTML page. A path that matches no endpoint, including a path whose id is not a whole number (such as `/documents/abc`), gets 404 `not_found`. A method the endpoint does not accept gets 405 `method_not_allowed`, with an `Allow` header listing the accepted methods.
 - A request body must have the shape the endpoint documents. Endpoints with a JSON body require a JSON object in which every documented field is present and has the documented type; the file upload requires the multipart field `file`. Otherwise the server answers 400 `invalid_request_body`, with `details` listing the offending fields, for example `{ "fields": ["password"] }`, or `{}` when the body is not a JSON object at all (including invalid JSON). Unknown extra fields are ignored. A field that is present with the right type is then checked by the endpoint's own rules, so an empty `username` on signup is reported as `invalid_username`, not as `invalid_request_body`. Endpoints that document no body (`/auth/refresh`, `/auth/logout`, and every `GET` and `DELETE`) ignore any body they receive.
 - Every error uses one format:
 
@@ -308,7 +319,8 @@ All endpoints live under `/api/v1` and exchange JSON with `snake_case` keys, exc
 | 400 | Invalid input (`code` says which rule), or `invalid_request_body` when the body does not have the documented shape |
 | 401 | Not authenticated: `missing_token`, `invalid_token`, `token_expired`, `invalid_credentials`, `invalid_refresh_token` |
 | 403 | `not_allowed` |
-| 404 | `document_not_found`, `comment_not_found` |
+| 404 | `document_not_found`, `comment_not_found`, `user_not_found`, `not_found` |
+| 405 | `method_not_allowed` |
 | 409 | `username_taken`, `already_shared` |
 | 413 | `file_too_large` |
 

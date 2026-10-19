@@ -122,3 +122,40 @@ def test_delete_reports_whether_a_comment_was_deleted(unit_of_work: UnitOfWork) 
     assert unit_of_work.comments.delete_comment(comment.comment_id) is True
     assert unit_of_work.comments.find_comment_by_id(comment.comment_id) is None
     assert unit_of_work.comments.delete_comment(comment.comment_id) is False
+
+
+def test_comments_are_counted_per_document_and_documents_without_comments_are_absent(
+    unit_of_work: UnitOfWork,
+) -> None:
+    owner = add_user(unit_of_work, "alice")
+    commenter = add_user(unit_of_work, "bob")
+    two_comments = add_document(unit_of_work, owner, title="two.txt")
+    one_comment = add_document(unit_of_work, owner, title="one.txt")
+    no_comments = add_document(unit_of_work, owner, title="none.txt")
+    add_comment(unit_of_work, two_comments, owner)
+    add_comment(unit_of_work, two_comments, commenter)
+    add_comment(unit_of_work, one_comment, commenter)
+
+    counts = unit_of_work.comments.count_comments_by_document(
+        [two_comments.document_id, one_comment.document_id, no_comments.document_id]
+    )
+
+    assert counts == {two_comments.document_id: 2, one_comment.document_id: 1}
+
+
+def test_only_the_requested_documents_are_counted(unit_of_work: UnitOfWork) -> None:
+    owner = add_user(unit_of_work)
+    requested = add_document(unit_of_work, owner, title="requested.txt")
+    other = add_document(unit_of_work, owner, title="other.txt")
+    add_comment(unit_of_work, requested, owner)
+    add_comment(unit_of_work, other, owner)
+
+    counts = unit_of_work.comments.count_comments_by_document([requested.document_id])
+
+    assert counts == {requested.document_id: 1}
+
+
+def test_counting_comments_of_no_documents_gives_an_empty_result(
+    unit_of_work: UnitOfWork,
+) -> None:
+    assert unit_of_work.comments.count_comments_by_document([]) == {}

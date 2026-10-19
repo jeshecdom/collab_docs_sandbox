@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 from datetime import datetime
 
 from app.domain.comment import Comment
@@ -31,6 +32,14 @@ class CommentRepository(ABC):
     @abstractmethod
     def list_comments_of_document(self, document_id: int) -> list[Comment]:
         """Oldest first."""
+
+    @abstractmethod
+    def count_comments_by_document(self, document_ids: Collection[int]) -> dict[int, int]:
+        """How many comments each of the given documents has.
+
+        Documents without comments are absent from the result, so callers read it with a
+        default of zero.
+        """
 
     @abstractmethod
     def update_comment_body(

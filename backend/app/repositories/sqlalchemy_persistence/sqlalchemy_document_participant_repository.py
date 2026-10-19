@@ -8,6 +8,9 @@ from app.repositories.document_participant_repository import DocumentParticipant
 from app.repositories.sqlalchemy_persistence.database_errors import (
     translating_constraint_violations,
 )
+from app.repositories.sqlalchemy_persistence.identifier_limits import (
+    are_possible_identifiers,
+)
 from app.repositories.sqlalchemy_persistence.orm_models import DocumentParticipantRecord
 
 
@@ -34,12 +37,16 @@ class SqlAlchemyDocumentParticipantRepository(DocumentParticipantRepository):
         return _to_domain(record)
 
     def find_participant(self, document_id: int, user_id: int) -> DocumentParticipant | None:
+        if not are_possible_identifiers(document_id, user_id):
+            return None
         record = self._session.get(
             DocumentParticipantRecord, (document_id, user_id), populate_existing=True
         )
         return _to_domain(record) if record else None
 
     def find_highest_participant_number(self, document_id: int) -> int | None:
+        if not are_possible_identifiers(document_id):
+            return None
         statement = select(func.max(DocumentParticipantRecord.participant_number)).where(
             DocumentParticipantRecord.document_id == document_id
         )

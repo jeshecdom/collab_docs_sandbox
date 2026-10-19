@@ -93,6 +93,29 @@ Frontend layers: `api/` → `domain/` → `realtime/` → `pages/` and `componen
 - A comment above a database query describes exactly the single statement
   right below it, filters, joins and ordering included. Never build one query
   across several statements.
+- When building a dictionary of database entities indexed by their ids, never
+  query the database once per iteration of the loop. Add an abstract method to
+  the corresponding abstract repository that fetches all of them in a single
+  query, takes a `Collection[int]` of ids and returns the domain objects keyed
+  by id; ids that match nothing are absent from the result, and the service
+  decides whether that is an error. For example, instead of:
+
+  ```python
+  users_by_id = {user_id: users.find_user_by_id(user_id) for user_id in user_ids}
+  ```
+
+  add `find_users_by_ids(self, user_ids: Collection[int]) -> dict[int, User]` to
+  `UserRepository` and call:
+
+  ```python
+  users_by_id = users.find_users_by_ids(user_ids)
+  ```
+- Avoid nested iterators and generators (a comprehension or generator whose
+  `for` iterates over another comprehension or generator) whenever possible.
+  Name each intermediate result in its own statement instead, for example
+  `unique_owner_ids = {document.owner_id for document in documents}` and then
+  `{owner_id: ... for owner_id in unique_owner_ids}`. A reader can then see at a
+  glance what each step builds, such as a set that removes duplicates.
 
 ## Testing
 

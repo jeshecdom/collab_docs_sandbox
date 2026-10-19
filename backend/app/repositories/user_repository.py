@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 from datetime import datetime
 
 from app.domain.user import User
@@ -17,6 +18,14 @@ class UserRepository(ABC):
 
     @abstractmethod
     def find_user_by_id(self, user_id: int) -> User | None: ...
+
+    @abstractmethod
+    def find_users_by_ids(self, user_ids: Collection[int]) -> dict[int, User]:
+        """The users with the given ids, keyed by id.
+
+        Ids that match no user are absent from the result, so callers compare its keys with
+        what they asked for.
+        """
 
     @abstractmethod
     def find_user_by_username(self, username: str) -> User | None:
