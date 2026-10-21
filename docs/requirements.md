@@ -124,10 +124,15 @@ Any viewer can comment on any range of text; authors manage their own comments, 
 **FR-C2 Anchoring.** A comment's range is stored as absolute offsets into the normalized document text:
 
 - `start_offset` is inclusive, `end_offset` is exclusive, both counted in Unicode code points.
-- The range must be non-empty and lie inside the document. It may span multiple lines.
+- The range must be non-empty and lie inside the document (`invalid_range` otherwise). It may span multiple lines.
 - The client also sends the selected text. The server checks it equals the document text at those offsets and rejects mismatches with `selection_mismatch`. This catches offset-conversion bugs in the client.
 
-**FR-C3 Content.** Plain text, 1 to 2000 characters. Comments are flat; there are no replies or threads.
+**FR-C3 Content.** Plain text, 1 to 2000 characters. Comments are flat; there are no replies or threads. A body that breaks a rule gets `invalid_comment_body`. Details:
+
+- **Length:** counted in Unicode code points on the body as typed.
+- **Whitespace only:** a body that is empty after trimming whitespace from both ends (for example `"   "` or `"\n\t"`) is rejected. A body that has other characters is stored exactly as typed, including its leading and trailing whitespace.
+- **Unstorable characters:** a body containing a NUL character (U+0000), or a lone surrogate (which JSON escapes can produce), is rejected, because the database cannot store them.
+- The same rules apply when a comment is edited (FR-C4).
 
 **FR-C4 Edit.** Only the body can be edited, not the range. The author can edit their own comments. The document owner can edit any comment. When the owner edits someone else's comment, the comment displays "edited by \<owner>".
 
@@ -196,7 +201,9 @@ The backend is a Flask application in three layers, where each layer depends onl
 **Key abstractions.**
 
 - `DocumentContentRepository`: stores and fetches content by `document_id`. The v1 implementation uses the `document_contents` table; a future S3 implementation would change only this class.
-- `EventBroadcaster`: `publish(document_id, event)` and `subscribe(document_id) -> EventSubscription`. Implementations: `InMemoryEventBroadcaster` (unit tests) and `PostgresEventBroadcaster` (all running environments). See section 12.
+- `EventPublisher`: `publish(document_id, event)`. Services reach it as a member of the unit of work (`unit_of_work.event_publisher`), because an event must belong to the same database transaction as the change that caused it. The SQLAlchemy implementation sends `NOTIFY` through the unit of work's own session, so SQLAlchemy stays inside the persistence layer. The fake unit of work hands the event to an `InMemoryEventBroadcaster` only when it commits, as the database does. See section 12.
+- `EventBroadcaster`: `subscribe(document_id) -> EventSubscription`, the receiving side. Implementations: `InMemoryEventBroadcaster` (unit tests) and `PostgresEventBroadcaster` (all running environments, owns the listener thread and the subscriber queues). It has no `publish`.
+- The event types, `EventPublisher`, `EventBroadcaster`, `EventSubscription` and the in-memory implementation live in the package `app/server_events/`, which is not a service. Its interfaces import nothing from `services/` or `repositories/`, so services and repositories can depend on them without import cycles. The `PostgresEventBroadcaster` is in a subpackage, may depend on repositories and `CommentViewBuilder` (to load full comments), and is chosen only in the composition root. The events endpoint is a controller in the usual place.
 - `PasswordHasher` and `AccessTokenIssuer`: wrap Argon2 and JWT so services can be tested with fakes.
 - `Clock`: provides the current time, so time-dependent rules are testable.
 - `DocumentUploadValidator`: one class owning all upload rules and normalization from FR-D2 and FR-D3. Limits come from configuration.
@@ -412,7 +419,16 @@ When edited, `last_edited_by` is `{ "user_id": …, "username": … }`.
 | Upload | 400 `invalid_file_type`, `filename_too_long`, `invalid_encoding`, `empty_file`, `too_many_lines`, `line_too_long`; 413 `file_too_large` |
 | Share | 400 `unknown_username`, 400 `cannot_share_with_owner`, 409 `already_shared` |
 | Create comment | 400 `invalid_range`, 400 `selection_mismatch`, 400 `invalid_comment_body` |
-| Edit comment | 400 `invalid_comment_body`, 403 `not_allowed` |
+| Edit comment | 400 `invalid_comment_body`, 403 `not_allowed`, 404 `comment_not_found` |
+| Delete comment | 403 `not_allowed`, 404 `comment_not_found` |
+
+**Order of checks on comment endpoints.** When a request breaks several rules, the first one in these lists is reported. The shape of the body (`invalid_request_body`) is always checked first, before the lists below.
+
+- **Create comment:** 404 `document_not_found` (the document does not exist or the user is not a viewer), then `invalid_range`, then `selection_mismatch`, then `invalid_comment_body`.
+- **Edit comment:** 404 `document_not_found`, then 404 `comment_not_found`, then 403 `not_allowed`, then `invalid_comment_body`. A permission failure is therefore reported even if the new body is also invalid.
+- **Delete comment:** 404 `document_not_found`, then 404 `comment_not_found`, then 403 `not_allowed`.
+- A comment id that exists but belongs to another document than the one in the path gets `comment_not_found`, so a path cannot be used to probe for comments of documents the user cannot see.
+- `invalid_range`, `selection_mismatch` and `invalid_comment_body` carry no `details`.
 
 ## 12. Real-time events
 
@@ -442,7 +458,7 @@ data: {"comment_id": 103}
 
 **Cross-process delivery with `PostgresEventBroadcaster`.**
 
-1. When a service changes a comment, it calls `publish`, which runs `NOTIFY document_events, '<payload>'` **inside the same transaction**. PostgreSQL delivers notifications only on commit, so a rolled-back change produces no event.
+1. When a service changes a comment, it calls `unit_of_work.event_publisher.publish(...)`, which runs `NOTIFY document_events, '<payload>'` through the unit of work's session, **inside the same transaction**. PostgreSQL delivers notifications only on commit, so a rolled-back change produces no event.
 2. The payload contains only ids, for example `{"type":"comment.created","document_id":7,"comment_id":42}`, because NOTIFY payloads are limited to about 8000 bytes.
 3. Each gunicorn worker process runs one background listener thread with its own database connection that executes `LISTEN document_events`.
 4. On each notification, the listener loads the full comment once (for created and updated events) and puts the event into the in-memory queue of every local subscription for that document.
@@ -641,7 +657,7 @@ networks:
 Nothing in this section is implemented in v1; it records why the abstractions exist and how the system would grow.
 
 - **Connections.** Thread-per-connection limits each server to a few thousand streams. The next step is a separate async gateway service (FastAPI, Node or Go) that only holds SSE connections. The URL and event format stay the same, so the frontend barely changes.
-- **Message bus.** LISTEN/NOTIFY sends every event to every listener through one database. At scale, a new `EventBroadcaster` implementation would use Redis Pub/Sub or NATS with one topic per document.
+- **Message bus.** LISTEN/NOTIFY sends every event to every listener through one database. At scale, new `EventPublisher` and `EventBroadcaster` implementations would use Redis Pub/Sub or NATS with one topic per document.
 - **Routing by document.** Large collaborative tools route all connections for one document to the same server, avoiding cross-server fan-out.
 - **Client reconnects.** Exponential backoff with jitter (already required in v1) prevents reconnection storms when a server restarts.
 - **Document storage.** Larger documents would move to object storage such as S3 through a new `DocumentContentRepository`, with pagination added to the content endpoint.

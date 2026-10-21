@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import datetime
 
 from sqlalchemy import func, select
@@ -43,6 +44,19 @@ class SqlAlchemyDocumentParticipantRepository(DocumentParticipantRepository):
             DocumentParticipantRecord, (document_id, user_id), populate_existing=True
         )
         return _to_domain(record) if record else None
+
+    def find_participants_by_user_ids(
+        self, document_id: int, user_ids: Collection[int]
+    ) -> dict[int, DocumentParticipant]:
+        possible_user_ids = [user_id for user_id in user_ids if are_possible_identifiers(user_id)]
+        if not are_possible_identifiers(document_id) or not possible_user_ids:
+            return {}
+        # Selects the participants of this document whose user is one of the given users.
+        statement = select(DocumentParticipantRecord).where(
+            DocumentParticipantRecord.document_id == document_id,
+            DocumentParticipantRecord.user_id.in_(possible_user_ids),
+        )
+        return {record.user_id: _to_domain(record) for record in self._session.scalars(statement)}
 
     def find_highest_participant_number(self, document_id: int) -> int | None:
         if not are_possible_identifiers(document_id):

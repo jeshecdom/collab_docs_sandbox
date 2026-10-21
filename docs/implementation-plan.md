@@ -153,9 +153,10 @@ M5 makes every comment change, deletion and revocation reach open SSE streams, a
 
 **Build.**
 
-- `EventBroadcaster` interface, `EventSubscription`, and the event types of spec section 12.
+- Package `app/server_events/` with the `EventPublisher` and `EventBroadcaster` interfaces, `EventSubscription`, and the event types of spec section 12.
+- `EventPublisher` as a member of the unit of work (`unit_of_work.event_publisher`), with a SQLAlchemy implementation that sends NOTIFY through the unit of work's session, and a fake that delivers to the broadcaster only on commit.
 - `InMemoryEventBroadcaster` for unit tests.
-- `PostgresEventBroadcaster`: NOTIFY inside the caller's transaction; one listener thread per process with its own connection; per-document subscriber queues; loading full comments for created and updated events.
+- `PostgresEventBroadcaster`: one listener thread per process with its own connection; per-document subscriber queues; loading full comments for created and updated events.
 - Services publish events for comment create, edit and delete, document deletion and access revocation.
 - `GET /documents/{id}/events` streaming endpoint with the 20-second heartbeat; streams close after `document.deleted`, and the revoked user's streams close after `access.revoked`.
 - gunicorn configuration: `gthread`, 2 workers, 50 threads.

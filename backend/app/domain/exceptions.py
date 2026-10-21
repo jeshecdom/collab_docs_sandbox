@@ -157,3 +157,26 @@ class CannotShareWithOwnerError(InvalidInputError):
 
 class AlreadySharedError(ConflictError):
     error_code = "already_shared"
+
+
+class CommentNotFoundError(NotFoundError):
+    """Also raised when the comment belongs to another document than the one in the path."""
+
+    error_code = "comment_not_found"
+
+
+class InvalidRangeError(InvalidInputError):
+    """The range of a new comment is empty, starts before the text or ends after it."""
+
+    error_code = "invalid_range"
+
+
+class SelectionMismatchError(InvalidInputError):
+    """The selected text the client sent differs from the document text at the given range,
+    which points to a bug in the client's conversion of selections to offsets (FR-C2)."""
+
+    error_code = "selection_mismatch"
+
+
+class InvalidCommentBodyError(InvalidInputError):
+    error_code = "invalid_comment_body"

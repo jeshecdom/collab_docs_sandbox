@@ -1,3 +1,4 @@
+from app.domain.comment import Comment
 from app.domain.document import Document
 from app.domain.document_permissions import DocumentPermissions
 from app.domain.exceptions import DocumentNotFoundError, PermissionDeniedError
@@ -32,6 +33,18 @@ class DocumentAccessPolicy:
         if not self._is_owner(document, user_id):
             raise PermissionDeniedError("Only the owner of the document can do this.")
         return document
+
+    def require_user_may_change_comment(
+        self, document: Document, comment: Comment, user_id: int
+    ) -> None:
+        """Editing and deleting follow one rule: the author, or the owner as moderator (FR-C4,
+        FR-C5). The user must already be known to be a viewer of the document."""
+        is_author = comment.author_id == user_id
+        if (
+            not is_author
+            and not self.determine_permissions_of_user(document, user_id).can_moderate_comments
+        ):
+            raise PermissionDeniedError("Only the author or the document's owner can do this.")
 
     def determine_permissions_of_user(
         self, document: Document, user_id: int

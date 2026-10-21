@@ -3,6 +3,7 @@
 from flask import Flask
 
 from app.controllers.auth_controller import auth_blueprint
+from app.controllers.comments_controller import comments_blueprint
 from app.controllers.document_shares_controller import document_shares_blueprint
 from app.controllers.documents_controller import documents_blueprint
 from app.controllers.error_handler import register_error_handlers
@@ -19,4 +20,5 @@ def register_controllers(flask_app: Flask) -> None:
     flask_app.register_blueprint(auth_blueprint, url_prefix=AUTH_URL_PREFIX)
     flask_app.register_blueprint(documents_blueprint, url_prefix=DOCUMENTS_URL_PREFIX)
     flask_app.register_blueprint(document_shares_blueprint, url_prefix=DOCUMENTS_URL_PREFIX)
+    flask_app.register_blueprint(comments_blueprint, url_prefix=DOCUMENTS_URL_PREFIX)
     register_error_handlers(flask_app)

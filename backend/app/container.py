@@ -12,6 +12,9 @@ from app.repositories.sqlalchemy_persistence.sqlalchemy_unit_of_work import (
 )
 from app.repositories.unit_of_work import UnitOfWorkFactory
 from app.services.auth_service import AuthService
+from app.services.comment_service import CommentService
+from app.services.comment_validator import CommentValidator
+from app.services.comment_view_builder import CommentViewBuilder
 from app.services.document_access_policy import DocumentAccessPolicy
 from app.services.document_service import DocumentService
 from app.services.document_sharing_service import DocumentSharingService
@@ -34,6 +37,7 @@ class ApplicationContainer:
     auth_service: AuthService
     document_service: DocumentService
     document_sharing_service: DocumentSharingService
+    comment_service: CommentService
 
 
 def build_application_container(settings: Settings) -> ApplicationContainer:
@@ -70,10 +74,18 @@ def build_application_container(settings: Settings) -> ApplicationContainer:
         access_policy=document_access_policy,
         clock=clock,
     )
+    comment_service = CommentService(
+        unit_of_work_factory=unit_of_work_factory,
+        access_policy=document_access_policy,
+        validator=CommentValidator(),
+        view_builder=CommentViewBuilder(),
+        clock=clock,
+    )
     return ApplicationContainer(
         settings=settings,
         unit_of_work_factory=unit_of_work_factory,
         auth_service=auth_service,
         document_service=document_service,
         document_sharing_service=document_sharing_service,
+        comment_service=comment_service,
     )

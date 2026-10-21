@@ -1,8 +1,7 @@
 """Fake repositories and unit of work holding everything in memory.
 
-Only the tables used by the services tested so far exist (participants are still missing). A
-later milestone adds the others here, and a service that touches a missing repository fails
-with an AttributeError.
+Only the tables used by the services tested so far exist. A later milestone adds the others
+here, and a service that touches a missing repository fails with an AttributeError.
 """
 
 import copy
@@ -14,18 +13,22 @@ from typing import Self
 
 from app.domain.comment import Comment
 from app.domain.constraint_names import (
+    DOCUMENT_PARTICIPANTS_NUMBER_UNIQUE,
+    DOCUMENT_PARTICIPANTS_PRIMARY_KEY,
     DOCUMENT_SHARES_DOCUMENT_FOREIGN_KEY,
     DOCUMENT_SHARES_PRIMARY_KEY,
     REFRESH_TOKENS_HASH_UNIQUE,
     USERNAME_UNIQUE_IGNORING_CASE_INDEX,
 )
 from app.domain.document import Document
+from app.domain.document_participant import DocumentParticipant
 from app.domain.document_share import DocumentShare
 from app.domain.exceptions import DatabaseConstraintViolationError
 from app.domain.refresh_token import RefreshToken
 from app.domain.user import User
 from app.repositories.comment_repository import CommentRepository
 from app.repositories.document_content_repository import DocumentContentRepository
+from app.repositories.document_participant_repository import DocumentParticipantRepository
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.document_share_repository import DocumentShareRepository
 from app.repositories.refresh_token_repository import RefreshTokenRepository
@@ -41,6 +44,8 @@ class InMemoryTables:
     document_contents: dict[int, str] = field(default_factory=dict)
     # Keyed by (document_id, user_id), like the table's primary key.
     document_shares: dict[tuple[int, int], DocumentShare] = field(default_factory=dict)
+    # Keyed by (document_id, user_id), like the table's primary key.
+    document_participants: dict[tuple[int, int], DocumentParticipant] = field(default_factory=dict)
     comments: dict[int, Comment] = field(default_factory=dict)
     last_user_id: int = 0
     last_refresh_token_id: int = 0
@@ -156,6 +161,11 @@ class FakeDocumentRepository(DocumentRepository):
             for key, share in self._tables.document_shares.items()
             if share.document_id != document_id
         }
+        self._tables.document_participants = {
+            key: participant
+            for key, participant in self._tables.document_participants.items()
+            if participant.document_id != document_id
+        }
         self._tables.comments = {
             comment_id: comment
             for comment_id, comment in self._tables.comments.items()
@@ -217,6 +227,58 @@ class FakeDocumentShareRepository(DocumentShareRepository):
     def list_shares_of_document(self, document_id: int) -> list[DocumentShare]:
         shares = [s for s in self._tables.document_shares.values() if s.document_id == document_id]
         return sorted(shares, key=lambda share: (share.shared_at, share.user_id))
+
+
+class FakeDocumentParticipantRepository(DocumentParticipantRepository):
+    def __init__(self, tables: InMemoryTables) -> None:
+        self._tables = tables
+
+    def add_participant(
+        self,
+        document_id: int,
+        user_id: int,
+        participant_number: int,
+        first_participated_at: datetime,
+    ) -> DocumentParticipant:
+        # Looks at the table directly, as the database's constraints do, so a test can make
+        # the find methods blind to simulate a concurrent request.
+        if (document_id, user_id) in self._tables.document_participants:
+            raise DatabaseConstraintViolationError(
+                "duplicate participant", DOCUMENT_PARTICIPANTS_PRIMARY_KEY
+            )
+        if any(
+            participant.document_id == document_id
+            and participant.participant_number == participant_number
+            for participant in self._tables.document_participants.values()
+        ):
+            raise DatabaseConstraintViolationError(
+                "duplicate participant number", DOCUMENT_PARTICIPANTS_NUMBER_UNIQUE
+            )
+        participant = DocumentParticipant(
+            document_id, user_id, participant_number, first_participated_at
+        )
+        self._tables.document_participants[(document_id, user_id)] = participant
+        return participant
+
+    def find_participant(self, document_id: int, user_id: int) -> DocumentParticipant | None:
+        return self._tables.document_participants.get((document_id, user_id))
+
+    def find_participants_by_user_ids(
+        self, document_id: int, user_ids: Collection[int]
+    ) -> dict[int, DocumentParticipant]:
+        return {
+            user_id: self._tables.document_participants[(document_id, user_id)]
+            for user_id in user_ids
+            if (document_id, user_id) in self._tables.document_participants
+        }
+
+    def find_highest_participant_number(self, document_id: int) -> int | None:
+        numbers = [
+            participant.participant_number
+            for participant in self._tables.document_participants.values()
+            if participant.document_id == document_id
+        ]
+        return max(numbers, default=None)
 
 
 class FakeCommentRepository(CommentRepository):
@@ -292,6 +354,7 @@ class FakeUnitOfWork(UnitOfWork):
         self.documents = FakeDocumentRepository(self._working_tables)
         self.document_contents = FakeDocumentContentRepository(self._working_tables)
         self.document_shares = FakeDocumentShareRepository(self._working_tables)
+        self.document_participants = FakeDocumentParticipantRepository(self._working_tables)
         self.comments = FakeCommentRepository(self._working_tables)
         return self
 

@@ -2,6 +2,9 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from app.domain.authenticated_user import AuthenticatedUser
+from app.services.comment_service import CommentService
+from app.services.comment_validator import CommentValidator
+from app.services.comment_view_builder import CommentViewBuilder
 from app.services.document_access_policy import DocumentAccessPolicy
 from app.services.document_service import DocumentService
 from app.services.document_sharing_service import DocumentSharingService
@@ -12,14 +15,15 @@ from tests.fakes.in_memory_persistence import InMemoryDatabase
 
 @dataclass(frozen=True)
 class DocumentTestSetup:
-    """The document services wired to fakes, plus methods that put rows straight into the
-    in-memory database so a test states exactly the data it starts from. Every value a test
-    may assert on is a parameter."""
+    """The document and comment services wired to fakes, plus methods that put rows straight
+    into the in-memory database so a test states exactly the data it starts from. Every value a
+    test may assert on is a parameter."""
 
     database: InMemoryDatabase
     clock: FakeClock
     document_service: DocumentService
     sharing_service: DocumentSharingService
+    comment_service: CommentService
 
     def add_user(self, username: str) -> AuthenticatedUser:
         with self.database.create_unit_of_work() as unit_of_work:
@@ -77,5 +81,12 @@ def build_document_test_setup(
         ),
         sharing_service=DocumentSharingService(
             unit_of_work_factory=database, access_policy=access_policy, clock=clock
+        ),
+        comment_service=CommentService(
+            unit_of_work_factory=database,
+            access_policy=access_policy,
+            validator=CommentValidator(),
+            view_builder=CommentViewBuilder(),
+            clock=clock,
         ),
     )
