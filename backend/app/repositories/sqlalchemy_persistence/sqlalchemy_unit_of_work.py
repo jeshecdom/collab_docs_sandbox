@@ -19,6 +19,9 @@ from app.repositories.sqlalchemy_persistence.sqlalchemy_document_repository impo
 from app.repositories.sqlalchemy_persistence.sqlalchemy_document_share_repository import (
     SqlAlchemyDocumentShareRepository,
 )
+from app.repositories.sqlalchemy_persistence.sqlalchemy_event_publisher import (
+    SqlAlchemyEventPublisher,
+)
 from app.repositories.sqlalchemy_persistence.sqlalchemy_refresh_token_repository import (
     SqlAlchemyRefreshTokenRepository,
 )
@@ -43,6 +46,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.document_participants = SqlAlchemyDocumentParticipantRepository(session)
         self.comments = SqlAlchemyCommentRepository(session)
         self.refresh_tokens = SqlAlchemyRefreshTokenRepository(session)
+        self.event_publisher = SqlAlchemyEventPublisher(session)
         return self
 
     def __exit__(

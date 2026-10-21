@@ -15,6 +15,7 @@ from app.domain.exceptions import (
 )
 from app.domain.user_summary import UserSummary
 from app.repositories.unit_of_work import UnitOfWorkFactory
+from app.server_events.events import AccessRevoked
 from app.services.clock import Clock
 from app.services.document_access_policy import DocumentAccessPolicy
 from app.services.user_summary_lookup import require_user_summaries
@@ -97,7 +98,11 @@ class DocumentSharingService:
             self._access_policy.require_document_owned_by_user(
                 unit_of_work, document_id, owner.user_id
             )
-            unit_of_work.document_shares.remove_share(document_id, user_id)
+            was_removed = unit_of_work.document_shares.remove_share(document_id, user_id)
+            if was_removed:
+                # Only a revocation that changed something is news: if the user had no access
+                # there is no stream of theirs to close.
+                unit_of_work.event_publisher.publish(document_id, AccessRevoked(user_id))
             unit_of_work.commit()
 
 

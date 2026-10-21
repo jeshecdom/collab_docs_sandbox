@@ -8,6 +8,7 @@ from app.domain.document_summary import DocumentSummary
 from app.domain.exceptions import DocumentNotFoundError
 from app.domain.user_summary import UserSummary
 from app.repositories.unit_of_work import UnitOfWork, UnitOfWorkFactory
+from app.server_events.events import DocumentDeleted
 from app.services.clock import Clock
 from app.services.document_access_policy import DocumentAccessPolicy
 from app.services.document_upload_validator import DocumentUploadValidator
@@ -91,7 +92,10 @@ class DocumentService:
                 unit_of_work, document_id, user.user_id
             )
             # The database removes the content, shares, participants and comments with it.
-            unit_of_work.documents.delete_document(document.document_id)
+            was_deleted = unit_of_work.documents.delete_document(document.document_id)
+            if was_deleted:
+                # Viewers who have the document open are sent back to the welcome page.
+                unit_of_work.event_publisher.publish(document.document_id, DocumentDeleted())
             unit_of_work.commit()
 
     def _summarize_documents(

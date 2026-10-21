@@ -9,6 +9,7 @@ from app.repositories.document_repository import DocumentRepository
 from app.repositories.document_share_repository import DocumentShareRepository
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.user_repository import UserRepository
+from app.server_events.event_publisher import EventPublisher
 
 
 class UnitOfWork(ABC):
@@ -25,6 +26,9 @@ class UnitOfWork(ABC):
     document_participants: DocumentParticipantRepository
     comments: CommentRepository
     refresh_tokens: RefreshTokenRepository
+    # Not a table, but it takes part in the transaction like the repositories do: an event
+    # published here is delivered only if the unit of work commits.
+    event_publisher: EventPublisher
 
     @abstractmethod
     def __enter__(self) -> Self: ...

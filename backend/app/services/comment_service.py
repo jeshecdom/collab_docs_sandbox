@@ -10,6 +10,7 @@ from app.domain.exceptions import (
     UserNotFoundError,
 )
 from app.repositories.unit_of_work import UnitOfWork, UnitOfWorkFactory
+from app.server_events.events import CommentCreated, CommentDeleted, CommentUpdated
 from app.services.clock import Clock
 from app.services.comment_validator import CommentValidator
 from app.services.comment_view_builder import CommentViewBuilder
@@ -101,6 +102,7 @@ class CommentService:
                 # The transaction is unusable now; leaving the `with` block rolls it back.
                 raise _translate_comment_insert_race(error) from error
             view = self._view_builder.build_comment_views(unit_of_work, document_id, [comment])[0]
+            unit_of_work.event_publisher.publish(document_id, CommentCreated(view))
             unit_of_work.commit()
             return view
 
@@ -127,6 +129,7 @@ class CommentService:
             view = self._view_builder.build_comment_views(
                 unit_of_work, document_id, [updated_comment]
             )[0]
+            unit_of_work.event_publisher.publish(document_id, CommentUpdated(view))
             unit_of_work.commit()
             return view
 
@@ -140,8 +143,11 @@ class CommentService:
             )
             self._access_policy.require_user_may_change_comment(document, comment, user.user_id)
             # If another request deleted the comment in the meantime the end state is the one
-            # asked for, so this is not an error.
-            unit_of_work.comments.delete_comment(comment_id)
+            # asked for, so this is not an error. That request has already published the
+            # event, and publishing it again would announce a deletion that did not happen here.
+            was_deleted = unit_of_work.comments.delete_comment(comment_id)
+            if was_deleted:
+                unit_of_work.event_publisher.publish(document_id, CommentDeleted(comment_id))
             unit_of_work.commit()
 
     def _register_participant_if_first_comment(

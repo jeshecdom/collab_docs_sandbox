@@ -2,6 +2,8 @@
 
 Only the tables used by the services tested so far exist. A later milestone adds the others
 here, and a service that touches a missing repository fails with an AttributeError.
+
+Events published by a unit of work reach `InMemoryDatabase.event_broadcaster` when it commits.
 """
 
 import copy
@@ -34,6 +36,8 @@ from app.repositories.document_share_repository import DocumentShareRepository
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.unit_of_work import UnitOfWork, UnitOfWorkFactory
 from app.repositories.user_repository import UserRepository
+from app.server_events.in_memory_event_broadcaster import InMemoryEventBroadcaster
+from tests.fakes.fake_event_publisher import FakeEventPublisher
 
 
 @dataclass
@@ -346,6 +350,7 @@ class FakeUnitOfWork(UnitOfWork):
     def __init__(self, committed_tables: "InMemoryDatabase") -> None:
         self._database = committed_tables
         self._working_tables = InMemoryTables()
+        self._fake_event_publisher = FakeEventPublisher()
 
     def __enter__(self) -> Self:
         self._working_tables = copy.deepcopy(self._database.tables)
@@ -356,6 +361,8 @@ class FakeUnitOfWork(UnitOfWork):
         self.document_shares = FakeDocumentShareRepository(self._working_tables)
         self.document_participants = FakeDocumentParticipantRepository(self._working_tables)
         self.comments = FakeCommentRepository(self._working_tables)
+        self._fake_event_publisher = FakeEventPublisher()
+        self.event_publisher = self._fake_event_publisher
         return self
 
     def __exit__(
@@ -368,6 +375,10 @@ class FakeUnitOfWork(UnitOfWork):
 
     def commit(self) -> None:
         self._database.tables = self._working_tables
+        # Only now, like the database: a unit of work that is abandoned delivers nothing.
+        for document_id, event in self._fake_event_publisher.pending_events:
+            self._database.event_broadcaster.deliver_event(document_id, event)
+        self._fake_event_publisher.pending_events = []
 
 
 class InMemoryDatabase(UnitOfWorkFactory):
@@ -375,6 +386,7 @@ class InMemoryDatabase(UnitOfWorkFactory):
 
     def __init__(self) -> None:
         self.tables = InMemoryTables()
+        self.event_broadcaster = InMemoryEventBroadcaster()
 
     def create_unit_of_work(self) -> UnitOfWork:
         return FakeUnitOfWork(self)
