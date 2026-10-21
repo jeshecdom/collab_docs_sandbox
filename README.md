@@ -37,6 +37,21 @@ cd frontend; npm run dev                              # http://localhost:5173
 
 `http://localhost:5173/api/v1/health` should answer `{"status": "ok"}` through the Vite proxy.
 
+## Real-time events
+
+`GET /api/v1/documents/{id}/events` streams comment changes as Server-Sent Events. The Flask
+development server is enough for one stream at a time; to see events cross worker processes,
+run the backend under gunicorn (Linux, macOS or a container; gunicorn does not run on Windows):
+
+```bash
+cd backend
+gunicorn -c gunicorn.conf.py --bind 127.0.0.1:8000 "app:create_app()"
+
+# Terminal 1: prints every event of document 1 as it happens
+curl -N http://localhost:8000/api/v1/documents/1/events -H "Authorization: Bearer $ACCESS_TOKEN"
+# Terminal 2: post a comment on document 1 and watch it appear in terminal 1
+```
+
 ## Database migrations
 
 Run from `backend/` with the database container running. The schema changes only through

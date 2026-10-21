@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Iterator
+from typing import cast
 
 import psycopg
 import pytest
@@ -13,6 +14,8 @@ from psycopg import sql
 from sqlalchemy import Engine
 
 from app import create_app
+from app.container import ApplicationContainer
+from app.controllers.application_container_access import CONTAINER_EXTENSION_KEY
 from app.repositories.sqlalchemy_persistence.database_engine import create_database_engine
 from app.repositories.sqlalchemy_persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWorkFactory,
@@ -109,8 +112,13 @@ def test_settings() -> Settings:
 
 
 @pytest.fixture
-def flask_app(test_settings: Settings) -> Flask:
-    return create_app(test_settings)
+def flask_app(test_settings: Settings) -> Iterator[Flask]:
+    flask_app = create_app(test_settings)
+    yield flask_app
+    # A test that opened an event stream started the thread that listens for notifications.
+    cast(
+        ApplicationContainer, flask_app.extensions[CONTAINER_EXTENSION_KEY]
+    ).event_broadcaster.stop()
 
 
 @pytest.fixture

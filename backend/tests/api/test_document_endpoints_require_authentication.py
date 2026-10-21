@@ -21,6 +21,7 @@ ENDPOINTS = [
     ("POST", f"{DOCUMENT_PATH}/comments"),
     ("PATCH", f"{DOCUMENT_PATH}/comments/3"),
     ("DELETE", f"{DOCUMENT_PATH}/comments/3"),
+    ("GET", f"{DOCUMENT_PATH}/events"),
 ]
 
 
