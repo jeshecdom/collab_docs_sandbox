@@ -38,7 +38,14 @@ class SubscriberRegistry:
         return subscription
 
     def deliver_event(self, document_id: int, event: DocumentEvent) -> None:
-        for subscription in self._find_subscriptions_of_document(document_id):
+        # A copy, so that the loop below can deliver to each subscription while other threads add
+        # and remove subscriptions. Delivering happens outside the lock because a full queue
+        # makes `offer_event` close the subscription, which calls back into this class.
+        with self._lock:
+            subscriptions_of_document = list(
+                self._subscriptions_by_document_id.get(document_id, ())
+            )
+        for subscription in subscriptions_of_document:
             if event.is_visible_to_user(subscription.user_id):
                 subscription.offer_event(event)
 
@@ -60,11 +67,6 @@ class SubscriberRegistry:
                 all_subscriptions.extend(subscriptions_of_document)
         for subscription in all_subscriptions:
             subscription.close()
-
-    def _find_subscriptions_of_document(self, document_id: int) -> list[QueueEventSubscription]:
-        # A copy, so the caller can deliver to each one while other threads add and remove.
-        with self._lock:
-            return list(self._subscriptions_by_document_id.get(document_id, ()))
 
     def _unregister(self, document_id: int, subscription: QueueEventSubscription) -> None:
         with self._lock:

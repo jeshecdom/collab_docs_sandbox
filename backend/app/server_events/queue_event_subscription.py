@@ -8,7 +8,22 @@ from app.server_events.events import DocumentEvent
 
 
 class _ClosingMarker:
-    """Put into the queue to wake a reader that is blocked waiting for an event."""
+    """Put into the queue to wake a reader that is blocked waiting for an event.
+
+    A reader waiting on an empty queue sits inside `queue.Queue.get(timeout=...)` and does not
+    look at the `_closed` flag until `get` returns, which without this marker would be when an
+    event arrives or the timeout expires. The stream's timeout is the 20-second heartbeat.
+    Closing the subscription therefore also puts this marker into the queue, so that `get`
+    returns at once and the reader finds out immediately that the subscription is closed.
+
+    For example, when the listener thread loses its database connection and closes every
+    subscription, the stream threads waiting for events on empty queues are woken by this
+    marker, so their clients can reconnect and refetch the comments straight away instead of
+    up to 20 seconds later.
+
+    The marker is not needed when the queue is full, because a reader is then not blocked:
+    `get` returns a queued event right away and the reader sees the `_closed` flag.
+    """
 
 
 _CLOSING_MARKER = _ClosingMarker()
@@ -49,7 +64,8 @@ class QueueEventSubscription(EventSubscription):
             self.close()
 
     def wait_for_next_event(self, timeout_seconds: float) -> DocumentEvent | None:
-        self._raise_if_closed()
+        if self._closed.is_set():
+            raise EventSubscriptionClosedError("The subscription is closed.")
         try:
             next_item = self._pending_events.get(timeout=timeout_seconds)
         except queue.Empty:
@@ -67,7 +83,3 @@ class QueueEventSubscription(EventSubscription):
         with contextlib.suppress(queue.Full):
             self._pending_events.put_nowait(_CLOSING_MARKER)
         self._on_closed(self)
-
-    def _raise_if_closed(self) -> None:
-        if self._closed.is_set():
-            raise EventSubscriptionClosedError("The subscription is closed.")
