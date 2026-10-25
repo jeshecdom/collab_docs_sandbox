@@ -446,6 +446,8 @@ Comment changes reach every viewer through a Server-Sent Events stream per open 
 | `document.deleted` | `{ "document_id": 7 }` | all viewers; then the server closes every stream for that document |
 | `access.revoked` | `{ "document_id": 7 }` | only the revoked user's streams; then the server closes them |
 
+**Only real changes are announced.** An event is published only when the operation changed something. Deleting a comment that another request has already deleted, and revoking the access of a user who had none (FR-S3), succeed without publishing, because the request that made the change already published its event and a second one would announce a change that did not happen.
+
 Wire format example:
 
 ```
@@ -467,6 +469,11 @@ data: {"comment_id": 103}
 5. Each stream's generator wakes up and writes the event to its client.
 
 **Missed events.** Events are not stored or replayed. Clients refetch the full comment list every time the stream opens or reopens, which makes the system correct across disconnects.
+
+The server ends a stream by itself whenever it cannot be sure the stream saw every event, so that the client reconnects and refetches instead of showing stale comments without knowing it:
+
+- When a worker's listener loses its database connection, the worker closes all its open streams. PostgreSQL keeps no notifications for a client that is not connected, so anything published meanwhile is lost to them. The listener reconnects by itself, waiting longer after each failed attempt.
+- When a client reads so slowly that its stream has a large backlog of events waiting (1000), the server closes that stream rather than hold an ever-growing backlog in memory.
 
 **Server process model.** gunicorn with the `gthread` worker class, 2 workers and 50 threads each. Every open stream occupies one thread, so this configuration supports roughly 100 simultaneous connections, which is sufficient for v1 (see section 17).
 
