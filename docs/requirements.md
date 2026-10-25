@@ -8,10 +8,11 @@ CommentDocs v1 is a web application where users upload plain-text documents, sha
 
 This is a portfolio project. Its code will be read and extended by humans, so clarity, clear abstractions and SOLID design matter as much as working features (see section 19).
 
-The system has three parts:
+The system has four parts:
 
 - A **React single-page app** (TypeScript) that users interact with.
-- A **REST API backend** (Python, Flask) with a layered architecture, plus a Server-Sent Events (SSE) stream for real-time updates.
+- A **REST API backend** (Python, Flask) with a layered architecture, which handles every request except the real-time stream.
+- An **events service** (Python, Starlette on uvicorn, asynchronous) that only holds the Server-Sent Events (SSE) streams for real-time updates. It lives in the same codebase as the REST API and shares its domain, services and repositories, but runs as its own process, because a long-lived connection would occupy a whole thread of the REST API's server for as long as it stays open.
 - A **PostgreSQL database** holding all data, including document content.
 
 The frontend and backend are separate deployables that communicate only over HTTP, so a different client (for example a mobile app) can replace the frontend later.
@@ -176,39 +177,44 @@ Segments are never merged, so the comments shown for any click are exactly true 
 
 ## 8. Architecture overview
 
-The system runs as three containers: nginx serving the React build and proxying the API, the Flask backend, and PostgreSQL.
+The system runs as four containers: nginx serving the React build and proxying the API, the Flask backend, the events service, and PostgreSQL. nginx sends `GET /api/v1/documents/{document_id}/events` to the events service and every other `/api/` request to the Flask backend.
 
 &#91;embedded content: system architecture · browser, nginx, three backend layers, PostgreSQL\]
 
-Each request passes through nginx, then controllers, services and repositories. When a service publishes an event, NOTIFY is sent in the same transaction, and every worker's listener thread pushes the event to its open SSE streams.
+Each request passes through nginx, then controllers, services and repositories. When a service publishes an event, NOTIFY is sent in the same transaction, and every events-service worker's listener task pushes the event to its open SSE streams.
+
+The embedded diagram predates the events service; it must be redrawn with the fourth container.
 
 ## 9. Backend design
 
-The backend is a Flask application in three layers, where each layer depends only on the one below it and on interfaces, never on concrete implementations of other layers.
+The backend is one Python codebase in three layers, where each layer depends only on the one below it and on interfaces, never on concrete implementations of other layers. It runs as two applications: the REST API (Flask, synchronous) and the events service (Starlette, asynchronous). Both use the same services, repositories and domain model; only their controllers and their composition roots differ.
 
-**Stack.** Python 3.12, Flask (app factory pattern, blueprints), SQLAlchemy 2.x ORM, Alembic migrations, psycopg 3, PyJWT, argon2-cffi, pydantic for request/response schemas, gunicorn with `gthread` workers, pytest.
+**Stack.** Python 3.12, Flask (app factory pattern, blueprints), Starlette (events service), SQLAlchemy 2.x ORM, Alembic migrations, psycopg 3, PyJWT, argon2-cffi, pydantic for request/response schemas, gunicorn with `gthread` workers (REST API), uvicorn (events service), pytest.
+
+**Synchronous and asynchronous code.** Services and repositories stay synchronous. The events service runs everything on one asyncio event loop per process and must never block it, so it calls the synchronous services and repositories (the access check when a stream opens, loading a full comment for an event) in a worker thread with `asyncio.to_thread`. Only the code that waits on connections is asynchronous: the stream endpoint, the event subscriptions and the notification listener.
 
 **Layers.**
 
-1. **Controllers** (`controllers/`): Flask blueprints under `/api/v1`. They parse and validate requests with pydantic schemas, call one service method, and serialize the result. They contain no business rules and never touch the database.
-2. **Services** (`services/`): all business rules and permission checks: `AuthService`, `UserService`, `DocumentService`, `DocumentSharingService`, `CommentService`, `DocumentAccessPolicy`. Services receive their dependencies (repositories, broadcaster, clock, password hasher, token issuer) through constructor injection.
+1. **Controllers**: Flask blueprints under `/api/v1` in `controllers/`, and the events service's stream endpoint in `events_application/`. They parse and validate requests with pydantic schemas, call one service method, and serialize the result. They contain no business rules and never touch the database.
+2. **Services** (`services/`): all business rules and permission checks: `AuthService`, `UserService`, `DocumentService`, `DocumentSharingService`, `CommentService`, `DocumentEventService`, `DocumentAccessPolicy`. Services receive their dependencies (repositories, broadcaster, clock, password hasher, token issuer) through constructor injection.
 3. **Repositories** (`repositories/`): the only code that uses SQLAlchemy. Each is defined as an abstract interface plus a SQLAlchemy implementation: `UserRepository`, `DocumentRepository`, `DocumentContentRepository`, `DocumentShareRepository`, `DocumentParticipantRepository`, `CommentRepository`, `RefreshTokenRepository`.
 
 **Domain model** (`domain/`): plain dataclasses (`User`, `Document`, `Comment`, `DocumentShare`, …) that services work with. ORM models are converted to domain objects inside repositories, so services never see ORM classes.
 
-**Domain exceptions.** Services raise exceptions such as `DocumentNotFoundError`, `PermissionDeniedError`, `UsernameTakenError` and `UploadValidationError`. Each carries a stable error code. One error handler in the controller layer maps them to HTTP status codes and the JSON error format (section 11).
+**Domain exceptions.** Services raise exceptions such as `DocumentNotFoundError`, `PermissionDeniedError`, `UsernameTakenError` and `UploadValidationError`. Each carries a stable error code. One framework-neutral table maps each kind of domain error to its HTTP status; each application has one error handler that uses it to produce the JSON error format (section 11), so both applications answer every error identically.
 
 **Key abstractions.**
 
 - `DocumentContentRepository`: stores and fetches content by `document_id`. The v1 implementation uses the `document_contents` table; a future S3 implementation would change only this class.
 - `EventPublisher`: `publish(document_id, event)`. Services reach it as a member of the unit of work (`unit_of_work.event_publisher`), because an event must belong to the same database transaction as the change that caused it. The SQLAlchemy implementation sends `NOTIFY` through the unit of work's own session, so SQLAlchemy stays inside the persistence layer. The fake unit of work hands the event to an `InMemoryEventBroadcaster` only when it commits, as the database does. See section 12.
-- `EventBroadcaster`: `subscribe(document_id, user_id) -> EventSubscription`, the receiving side. It takes the user because `access.revoked` must reach only the revoked user's streams, and a subscription that does not know whose it is cannot be filtered. Implementations: `InMemoryEventBroadcaster` (unit tests) and `PostgresEventBroadcaster` (all running environments, owns the listener thread and the subscriber queues). It has no `publish`.
-- The event types, `EventPublisher`, `EventBroadcaster`, `EventSubscription` and the in-memory implementation live in the package `app/server_events/`, which is not a service. Its interfaces import nothing from `services/` or `repositories/`, so services and repositories can depend on them without import cycles. The `PostgresEventBroadcaster` is in a subpackage, may depend on repositories and `CommentViewBuilder` (to load full comments), and is chosen only in the composition root. The events endpoint is a controller in the usual place.
+- `EventBroadcaster`: `async subscribe(document_id, user_id) -> EventSubscription`, the receiving side, used only by the events service. It takes the user because `access.revoked` must reach only the revoked user's streams, and a subscription that does not know whose it is cannot be filtered. Implementations: `InMemoryEventBroadcaster` (unit tests) and `PostgresEventBroadcaster` (all running environments, owns the listener task and the subscriber queues). It has no `publish`.
+- `EventSubscription`: `async wait_for_next_event(timeout_seconds)` returns the next event, or nothing when the timeout passes first; `close()` releases the subscription. Subscriptions are `asyncio` queues that live on the event loop of their process, so the registry of subscriptions needs no locks.
+- The event types, `EventPublisher`, `EventBroadcaster`, `EventSubscription` and the in-memory implementation live in the package `app/server_events/`, which is not a service. Its interfaces import nothing from `services/` or `repositories/`, so services and repositories can depend on them without import cycles. The `PostgresEventBroadcaster` is in a subpackage, may depend on repositories and `CommentViewBuilder` (to load full comments), and is chosen only in the events service's composition root.
 - `PasswordHasher` and `AccessTokenIssuer`: wrap Argon2 and JWT so services can be tested with fakes.
 - `Clock`: provides the current time, so time-dependent rules are testable.
 - `DocumentUploadValidator`: one class owning all upload rules and normalization from FR-D2 and FR-D3. Limits come from configuration.
 
-**Composition root.** One module (`app/container.py` or similar) builds every concrete object and wires them together. It is the only place that chooses implementations.
+**Composition roots.** Each application has one module that builds every concrete object it needs and wires them together: `app/container.py` for the REST API and `app/events_application/container.py` for the events service. They are the only places that choose implementations. The REST API never builds an `EventBroadcaster`; the events service never builds the services that change data.
 
 **Transactions.** One database transaction per request, opened and committed by a unit-of-work helper used by the services. Event notifications are sent inside that transaction (section 12).
 
@@ -351,7 +357,7 @@ All endpoints live under `/api/v1` and exchange JSON with `snake_case` keys, exc
 | POST | `/documents/{document_id}/comments` | viewers | 201, comment |
 | PATCH | `/documents/{document_id}/comments/{comment_id}` | author, owner | 200, comment |
 | DELETE | `/documents/{document_id}/comments/{comment_id}` | author, owner | 204 |
-| GET | `/documents/{document_id}/events` | viewers | 200, `text/event-stream` (section 12) |
+| GET | `/documents/{document_id}/events` | viewers | 200, `text/event-stream`, served by the events service (section 12) |
 | GET | `/health` | anyone | 200, `{ "status": "ok" }` |
 
 **Request and response bodies.**
@@ -432,9 +438,9 @@ When edited, `last_edited_by` is `{ "user_id": …, "username": … }`.
 
 ## 12. Real-time events
 
-Comment changes reach every viewer through a Server-Sent Events stream per open document, and PostgreSQL LISTEN/NOTIFY carries events between server processes so that viewers connected to different gunicorn workers all receive them.
+Comment changes reach every viewer through a Server-Sent Events stream per open document. The streams are held by the events service, a separate asynchronous process, and PostgreSQL LISTEN/NOTIFY carries events from the REST API, where the changes happen, to every events-service process.
 
-**Stream endpoint.** `GET /api/v1/documents/{document_id}/events` returns `text/event-stream`. Access is checked when the connection opens. The endpoint is a Flask streaming response (a generator) that waits on an `EventSubscription` and writes each event as it arrives.
+**Stream endpoint.** `GET /api/v1/documents/{document_id}/events` returns `text/event-stream`. It is served by the events service, which verifies the access token exactly as the REST API does and answers errors in the same JSON format (section 11). Access is checked when the connection opens. The endpoint is a Starlette streaming response whose body is an asynchronous generator that awaits an `EventSubscription` and writes each event as it arrives. A waiting stream occupies no thread, only a little memory and one socket.
 
 **Event types.**
 
@@ -456,26 +462,31 @@ data: {"comment_id": 103}
 
 ```
 
-**Stream opened.** As soon as a stream opens, the server writes the SSE comment line `: stream opened`. A WSGI server sends the response headers together with the first bytes of the body, so without this line the client would not learn that the stream is open until the first event or heartbeat, up to 20 seconds later, which would delay the "Live" badge (FR-H9) and the refetch of the comments that follows every open.
+**Stream opened.** As soon as a stream opens, the server writes the SSE comment line `: stream opened`. Servers and proxies may hold the response headers back until the first bytes of the body, so without this line the client might not learn that the stream is open until the first event or heartbeat, up to 20 seconds later, which would delay the "Live" badge (FR-H9) and the refetch of the comments that follows every open.
 
 **Heartbeat.** When no event has been sent for 20 seconds, the server writes an SSE comment line (`: heartbeat`) so proxies do not close an idle connection.
 
 **Cross-process delivery with `PostgresEventBroadcaster`.**
 
-1. When a service changes a comment, it calls `unit_of_work.event_publisher.publish(...)`, which runs `NOTIFY document_events, '<payload>'` through the unit of work's session, **inside the same transaction**. PostgreSQL delivers notifications only on commit, so a rolled-back change produces no event.
+1. When a service in the REST API changes a comment, it calls `unit_of_work.event_publisher.publish(...)`, which runs `NOTIFY document_events, '<payload>'` through the unit of work's session, **inside the same transaction**. PostgreSQL delivers notifications only on commit, so a rolled-back change produces no event.
 2. The payload contains only ids, for example `{"type":"comment.created","document_id":7,"comment_id":42}`, because NOTIFY payloads are limited to about 8000 bytes.
-3. Each gunicorn worker process runs one background listener thread with its own database connection that executes `LISTEN document_events`.
-4. On each notification, the listener loads the full comment once (for created and updated events) and puts the event into the in-memory queue of every local subscription for that document.
+3. Each events-service worker process runs one listener task on its event loop, with its own asynchronous database connection that executes `LISTEN document_events`. The task starts when the application starts and stops when it shuts down.
+4. On each notification for a document that has open streams in this process, the listener loads the full comment once (for created and updated events, in a worker thread, through the synchronous repositories), encodes the event once, and puts it into the queue of every local subscription for that document.
 5. Each stream's generator wakes up and writes the event to its client.
 
 **Missed events.** Events are not stored or replayed. Clients refetch the full comment list every time the stream opens or reopens, which makes the system correct across disconnects.
 
 The server ends a stream by itself whenever it cannot be sure the stream saw every event, so that the client reconnects and refetches instead of showing stale comments without knowing it:
 
-- When a worker's listener loses its database connection, the worker closes all its open streams. PostgreSQL keeps no notifications for a client that is not connected, so anything published meanwhile is lost to them. The listener reconnects by itself, waiting longer after each failed attempt.
+- When an events-service worker's listener loses its database connection, the worker closes all its open streams. PostgreSQL keeps no notifications for a client that is not connected, so anything published meanwhile is lost to them. The listener reconnects by itself, waiting longer after each failed attempt.
 - When a client reads so slowly that its stream has a large backlog of events waiting (1000), the server closes that stream rather than hold an ever-growing backlog in memory.
 
-**Server process model.** gunicorn with the `gthread` worker class, 2 workers and 50 threads each. Every open stream occupies one thread, so this configuration supports roughly 100 simultaneous connections, which is sufficient for v1 (see section 17).
+**Closed connections.** When a client closes its connection, the server cancels that stream's generator at once and releases its subscription; it does not wait for the next write to fail.
+
+**Server process model.**
+
+- **Events service:** uvicorn, one worker process by default, configurable. A stream occupies no thread, so the number of simultaneous streams is limited by memory and open file descriptors rather than by threads: one process holds thousands to tens of thousands of streams. Each additional worker adds one `LISTEN` connection to the database.
+- **REST API:** gunicorn with the `gthread` worker class, 2 workers and 8 threads each. It serves only short requests, so a few threads per worker are enough.
 
 **Authentication.** The browser's `EventSource` cannot send headers, so the frontend uses `@microsoft/fetch-event-source`, which sends `Authorization: Bearer <access_token>`. Tokens must never be placed in the URL. An open stream stays valid after its access token expires; on reconnect the client sends a current token, refreshing first if needed.
 
@@ -591,7 +602,8 @@ Every milestone ships with tests, and all tests must pass before a milestone is 
 | --- | --- | --- |
 | Backend services | pytest with fake repositories, `InMemoryEventBroadcaster` and a fixed `Clock` | Every business rule and permission in sections 3–7 |
 | Backend repositories and API | pytest against a real PostgreSQL (Docker), Flask test client | Each endpoint's success and error responses, constraints, cascades |
-| Real-time delivery | pytest with two broadcaster instances on one database | An event published by one instance reaches subscribers of the other; rolled-back transactions publish nothing |
+| Real-time delivery | pytest with anyio's plugin, two broadcaster instances on one database | An event published by one instance reaches subscribers of the other; rolled-back transactions publish nothing; the listener reconnects after losing its connection |
+| Events service API | pytest, the events application served by uvicorn on a local port inside the test run, httpx reading the stream | Opening, authentication and access errors, every event type end to end, streams that end, subscriptions released when the client disconnects |
 | Frontend domain logic | Vitest | Segment computation (including the FR-H1 example), offset conversion with emoji and multi-line selections, permissions, colors |
 | Frontend components | Vitest + React Testing Library, API mocked | Forms, error display, side pane behavior, cache upserts from events |
 
@@ -606,9 +618,9 @@ The whole system starts with `docker compose up --build`; the same repository de
 **Repository layout.**
 
 ```
-/backend                    Flask app, Dockerfile, alembic/, tests/
+/backend                    REST API and events service, Dockerfile, alembic/, tests/
 /frontend                   React app, Dockerfile, nginx.conf
-docker-compose.yml          base: db, backend, frontend
+docker-compose.yml          base: db, backend, events, frontend
 docker-compose.override.yml local only: publishes frontend on port 8080
 docker-compose.prod.yml     server only: joins the shared "web" network
 .env.example                every variable, with placeholder values
@@ -618,16 +630,21 @@ README.md
 **`docker-compose.yml`** must:
 
 - set `name: commentdocs`, and never use `container_name`;
-- define `db` (image `postgres:16`, named volume for data, `pg_isready` healthcheck), `backend` (built from `/backend`, waits for a healthy `db`) and `frontend` (built from `/frontend`, depends on `backend`);
+- define `db` (image `postgres:16`, named volume for data, `pg_isready` healthcheck), `backend` (built from `/backend`, waits for a healthy `db`), `events` (the same image as `backend` with a different command, waits for a healthy `db` and for `backend`, which runs the migrations) and `frontend` (built from `/frontend`, depends on `backend` and `events`);
+- raise the open-file limit (`ulimits: nofile`) of `events` to 65536, because every stream holds one socket;
 - give every service `restart: unless-stopped`;
 - read `POSTGRES_PASSWORD` and `JWT_SECRET_KEY` from `.env`;
 - publish **no** ports.
 
-**Backend container.** On start it runs `alembic upgrade head`, then `gunicorn --worker-class gthread --workers 2 --threads 50 --bind 0.0.0.0:8000`.
+**Backend container.** On start it runs `alembic upgrade head`, then `gunicorn --worker-class gthread --workers 2 --threads 8 --bind 0.0.0.0:8000`.
+
+**Events container.** Runs `uvicorn app.events_application:create_events_app --factory --host 0.0.0.0 --port 8001`. It never runs migrations: only the backend container does.
 
 **Frontend container.** Multi-stage build: Node 22 builds the app, then `nginx:1.27-alpine` serves `dist/`. Its `nginx.conf` must:
 
-- proxy `/api/` to `http://backend:8000` with `proxy_buffering off` and `proxy_read_timeout 1h`, so SSE events are delivered immediately and long streams are not cut;
+- proxy `GET /api/v1/documents/{document_id}/events` to `http://events:8001` with `proxy_buffering off` and `proxy_read_timeout 1h`, so SSE events are delivered immediately and long streams are not cut;
+- proxy every other path under `/api/` to `http://backend:8000`;
+- allow enough connections for the streams: `worker_connections 16384`, since every proxied stream uses two connections (client and upstream);
 - serve the app with `try_files $uri /index.html`, so reloading a deep URL such as `/documents/7` works.
 
 **`docker-compose.override.yml`** (loaded automatically when no `-f` is given): publishes `frontend` as `8080:80`. A commented-out block can publish `db` as `5432:5432` for local development with Flask and Vite running outside Docker.
@@ -647,7 +664,7 @@ networks:
     external: true
 ```
 
-**Local development without Docker.** Vite's dev server proxies `/api` to `http://localhost:8000`, so the browser sees one origin in development too.
+**Local development without Docker.** Vite's dev server proxies the events path to the events service at `http://localhost:8001` and the rest of `/api` to the REST API at `http://localhost:8000`, so the browser sees one origin in development too. Both run directly from `backend/`: Flask's development server for the REST API, and uvicorn for the events service (which, unlike gunicorn, also runs on Windows).
 
 **Server prerequisites (one-time, not part of this repository).**
 
@@ -663,10 +680,10 @@ networks:
 
 ## 17. Scaling considerations
 
-Nothing in this section is implemented in v1; it records why the abstractions exist and how the system would grow.
+Apart from the events service, nothing in this section is implemented in v1; it records why the abstractions exist and how the system would grow.
 
-- **Connections.** Thread-per-connection limits each server to a few thousand streams. The next step is a separate async gateway service (FastAPI, Node or Go) that only holds SSE connections. The URL and event format stay the same, so the frontend barely changes.
-- **Message bus.** LISTEN/NOTIFY sends every event to every listener through one database. At scale, new `EventPublisher` and `EventBroadcaster` implementations would use Redis Pub/Sub or NATS with one topic per document.
+- **Connections.** v1 already holds the streams in a separate asynchronous events service, so one process holds thousands to tens of thousands of them. Beyond one process, more events-service workers or containers are added; each one listens on the database by itself.
+- **Message bus.** LISTEN/NOTIFY sends every event to every listener through one database, and serializes the commits that notify. With many events-service processes or a high rate of changes, new `EventPublisher` and `EventBroadcaster` implementations would use Redis Pub/Sub or NATS with one topic per document.
 - **Routing by document.** Large collaborative tools route all connections for one document to the same server, avoiding cross-server fan-out.
 - **Client reconnects.** Exponential backoff with jitter (already required in v1) prevents reconnection storms when a server restarts.
 - **Document storage.** Larger documents would move to object storage such as S3 through a new `DocumentContentRepository`, with pagination added to the content endpoint.

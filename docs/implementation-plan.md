@@ -2,7 +2,7 @@
 
 Oct 5, 2026 · @Jesús
 
-The implementation is split into twelve milestones, M0 to M11, each ending with working, tested code you review before the next one starts.
+The implementation is split into thirteen milestones, M0 to M11 plus M5-A, each ending with working, tested code you review before the next one starts.
 
 ## How to use this plan with Claude Code
 
@@ -17,11 +17,11 @@ Give Claude Code both documents and ask it to implement exactly one milestone pe
 
 If Claude Code finds that the spec is wrong or incomplete, it should stop and ask rather than invent behavior. Fix the spec first, so the documents stay the source of truth.
 
-Every milestone keeps all earlier tests passing. Backend milestones (M1–M5) are tested through pytest and `curl`; the UI appears from M6 onward.
+Every milestone keeps all earlier tests passing. Backend milestones (M1–M5-A) are tested through pytest and `curl`; the UI appears from M6 onward.
 
 ## Overview
 
-The backend is built first (M0–M5), bottom layer up, so each layer is reviewed before anything depends on it; the frontend follows (M6–M10), and M11 packages everything for production.
+The backend is built first (M0–M5-A), bottom layer up, so each layer is reviewed before anything depends on it; the frontend follows (M6–M10), and M11 packages everything for production.
 
 | Milestone | Delivers | How you see it working |
 | --- | --- | --- |
@@ -31,6 +31,7 @@ The backend is built first (M0–M5), bottom layer up, so each layer is reviewed
 | M3 Documents API | Upload, list, content, delete, sharing | `curl` upload and share; tests |
 | M4 Comments API | Create, edit, delete, participants, moderation | `curl` comments; tests |
 | M5 Real-time API | SSE stream, Postgres broadcaster | `curl -N` stream receives events from another terminal |
+| M5-A Events service | Streams move to a separate async service | Thousands of `curl -N` streams on one process all receive an event |
 | M6 Frontend auth | API layer, auth flow, routes, layout | Sign up, log in, reload, log out in the browser |
 | M7 Welcome page | Lists, upload, delete, share dialog | Full document management in the browser |
 | M8 Viewer | Text, segments, shading, tooltips, side pane | Comments made via `curl` display correctly |
@@ -149,7 +150,7 @@ M4 adds comments over REST, including anchoring checks, participant numbers and 
 
 ## M5. Real-time backend
 
-M5 makes every comment change, deletion and revocation reach open SSE streams, across gunicorn worker processes.
+M5 makes every comment change, deletion and revocation reach open SSE streams, across gunicorn worker processes. M5-A later moves the streams out of gunicorn into a separate asynchronous service; the publishing side built here stays as it is.
 
 **Build.**
 
@@ -170,6 +171,45 @@ M5 makes every comment change, deletion and revocation reach open SSE streams, a
 - [ ] Closing the client connection releases its subscription.
 
 **Review focus.** The listener thread's lifecycle and error handling (reconnecting if its database connection drops); thread safety of the subscriber registry; clear comments where threading forces compromises.
+
+## M5-A. Asynchronous events service
+
+M5-A moves the SSE streams out of the Flask backend into a separate asynchronous events service in the same codebase, so that the number of simultaneous streams is no longer limited by threads (spec sections 9, 12 and 16). The publishing side of M5 does not change: services still publish through the unit of work, and PostgreSQL still carries the notifications. Redis comes later, after the frontend.
+
+**Build.**
+
+1. **Dependencies.** Add Starlette and uvicorn to `requirements.txt`, and httpx to `requirements-dev.txt`, with pinned versions. Async tests use the pytest plugin that ships with anyio, which Starlette already depends on, so no other test plugin is added.
+2. **Async `server_events/` interfaces.** `EventBroadcaster.subscribe` and `EventSubscription.wait_for_next_event` become `async`; `close()` stays synchronous. The event types, `EventPublisher`, the notification payload codec and `SqlAlchemyEventPublisher` stay as they are.
+3. **Subscriptions on the event loop.** `QueueEventSubscription` and `SubscriberRegistry` move from `queue.Queue` and `threading.Lock` to `asyncio.Queue` on the single event loop of the process, which removes the locks. The rules stay: the closing marker wakes a waiting reader, a full queue (1000 events) closes the subscription, `access.revoked` reaches only its user. `InMemoryEventBroadcaster` follows the same interface, and the fake unit of work still delivers to it only on commit.
+4. **`PostgresEventBroadcaster` with a listener task.** Replace the listener thread with one asyncio task that uses psycopg's asynchronous connection and `notifies()`. Keep the M5 behaviour: TCP keepalives, reconnecting with a growing delay, closing every subscription when the connection is lost and again after `LISTEN` is active, and `subscribe` waiting until the listener is listening. Load full comments through the existing `NotificationEventLoader` inside `asyncio.to_thread`, skip notifications for documents with no local subscriptions, and encode each event once rather than once per stream.
+5. **`DocumentEventService` becomes async.** It still subscribes first and then checks access, now with the synchronous access check run in `asyncio.to_thread`, and closes the subscription if the check fails.
+6. **Shared error format.** Move the table that maps domain error categories to HTTP statuses, and the builder of the JSON error body, out of the Flask error handler into a framework-neutral module, so both applications produce identical errors.
+7. **The events application** (`app/events_application/`):
+   - an app factory `create_events_app()` for uvicorn's `--factory` mode;
+   - its own composition root (`container.py`) building only what it needs: settings, the unit-of-work factory, `DocumentAccessPolicy`, the access-token verification, `CommentViewBuilder`, the `PostgresEventBroadcaster` and `DocumentEventService`;
+   - a lifespan handler that starts the listener task on startup and stops it, closing every stream, on shutdown;
+   - the stream endpoint `GET /api/v1/documents/{document_id}/events`: bearer-token check with the same error codes as the REST API, then a streaming response whose async generator writes `: stream opened`, each event, and `: heartbeat` after 20 seconds without one, ends after `document.deleted` or the user's `access.revoked`, and closes its subscription in a `finally` block that also runs when the client disconnects and the generator is cancelled;
+   - JSON 404 `not_found` and 405 `method_not_allowed` for any other path or method, as in spec section 11.
+8. **Remove streaming from the REST API.** Delete the Flask events blueprint and `ServerSentEventStream`, drop the broadcaster from `app/container.py`, and change `gunicorn.conf.py` to 2 workers of 8 threads, updating its comment.
+9. **Development setup.** Vite's proxy sends the events path to `http://localhost:8001` and the rest of `/api` to `http://localhost:8000`. The README and the commands in `CLAUDE.md` gain the command that runs the events service: `uvicorn app.events_application:create_events_app --factory --port 8001`. Add any new setting to `Settings` and `.env.example`.
+10. **Tests.**
+    - Port the M5 unit tests of the registry, subscriptions, stream encoding and `DocumentEventService` to async tests.
+    - Port the integration tests of the two broadcasters, the rollback and the reconnection.
+    - Replace the Flask API tests of the events endpoint with tests that start the events application under uvicorn on a free local port inside the test run and read the stream with httpx. A real server is used because in-process ASGI transports may buffer a whole response, which an endless stream never finishes.
+    - Keep the service tests of M5 that check which events each operation publishes.
+11. **Load check.** A small script in `backend/scripts/` opens a given number of streams against one events worker, posts one comment through the REST API, and reports how many streams received it and how long it took.
+
+**Done when.**
+
+- [ ] The events service serves `GET /api/v1/documents/{id}/events` with the same responses, events and errors as M5; the Flask backend no longer has that endpoint.
+- [ ] Every M5 test still passes in its async form, including two broadcaster instances, the rolled-back transaction, and the listener reconnecting after `pg_terminate_backend`.
+- [ ] A test proves that closing the client connection releases the subscription at once, without waiting for a heartbeat.
+- [ ] A test proves that database access does not block the event loop: while one stream's access check is held up on purpose, an event still reaches another open stream.
+- [ ] Load check: one events worker holds 2,000 simultaneous streams, and a comment posted through the REST API reaches all of them within a few seconds.
+- [ ] Manual check: with the REST API and the events service both running locally (the events service also on Windows), `curl -N` on the events endpoint shows a comment posted with `curl` from another terminal.
+- [ ] All tests and linters pass, including those of earlier milestones.
+
+**Review focus.** No synchronous database call on the event loop; the listener task's lifecycle (start, reconnect, cancellation on shutdown); the two composition roots each choose only what their application needs; one error-format table shared by both applications; nothing left of thread-per-stream code in the REST API.
 
 ## M6. Frontend foundation and authentication
 
@@ -273,7 +313,7 @@ M10 connects the document page to the event stream, so every viewer sees changes
 
 - [ ] With two browsers (one in a private window) on the same document, a comment posted, edited or deleted in one appears in the other within about a second.
 - [ ] The open side pane updates by itself when a comment covering the clicked spot arrives.
-- [ ] Stopping the backend shows "Reconnecting…"; restarting it returns to "Live" and refetches comments.
+- [ ] Stopping the events service shows "Reconnecting…"; restarting it returns to "Live" and refetches comments.
 - [ ] Deleting the document, or revoking access, sends the other viewer back to the welcome page with a notice.
 - [ ] Unit tests cover the cache reducer for each event type, including a duplicate `comment.created`.
 
@@ -283,16 +323,16 @@ M11 makes the whole system start with one command and deploy to the VPS exactly 
 
 **Build.**
 
-- Backend `Dockerfile` that runs `alembic upgrade head`, then gunicorn.
-- Frontend multi-stage `Dockerfile` and `nginx.conf` with `proxy_buffering off`, `proxy_read_timeout 1h` and `try_files $uri /index.html`.
-- Final `docker-compose.yml` (named `commentdocs`, `restart: unless-stopped`, healthcheck, no ports), `docker-compose.override.yml` and `docker-compose.prod.yml`.
+- Backend `Dockerfile` that runs `alembic upgrade head`, then gunicorn; the `events` service uses the same image with the uvicorn command of spec section 16.
+- Frontend multi-stage `Dockerfile` and `nginx.conf` that sends the events path to `events:8001` with `proxy_buffering off` and `proxy_read_timeout 1h`, the rest of `/api/` to `backend:8000`, sets `worker_connections 16384`, and serves the app with `try_files $uri /index.html`.
+- Final `docker-compose.yml` (named `commentdocs`, services `db`, `backend`, `events` and `frontend`, `restart: unless-stopped`, healthcheck, `nofile` limit for `events`, no ports), `docker-compose.override.yml` and `docker-compose.prod.yml`.
 - Complete `.env.example`.
 - Complete README as listed in spec section 16, including the server prerequisites and deployment steps.
 
 **Done when.**
 
 - [ ] On a clean machine, copying `.env.example` to `.env` and running `docker compose up --build` gives a working app at `http://localhost:8080`.
-- [ ] Real-time updates work through nginx (events arrive immediately, not in bursts).
+- [ ] Real-time updates work through nginx and the events container (events arrive immediately, not in bursts).
 - [ ] Reloading `/documents/<id>` in the browser works.
 - [ ] `docker compose -f docker-compose.yml -f docker-compose.prod.yml config` shows no published ports and the frontend on the `web` network with alias `commentdocs-frontend`.
 - [ ] All backend and frontend tests pass.
