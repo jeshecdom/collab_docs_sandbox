@@ -1,27 +1,21 @@
-"""Composition root: the only module that chooses concrete implementations.
+"""Composition root of the REST API: the only module that chooses its concrete implementations.
 
-Services are added here as later milestones introduce them.
+The events service has its own, in `app/events_application/container.py`.
 """
 
 from dataclasses import dataclass
 from datetime import timedelta
 
-from app.repositories.sqlalchemy_persistence.database_engine import (
-    create_database_engine,
-    to_libpq_connection_string,
-)
+from app.repositories.sqlalchemy_persistence.database_engine import create_database_engine
 from app.repositories.sqlalchemy_persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWorkFactory,
 )
 from app.repositories.unit_of_work import UnitOfWorkFactory
-from app.server_events.postgres.notification_event_loader import NotificationEventLoader
-from app.server_events.postgres.postgres_event_broadcaster import PostgresEventBroadcaster
 from app.services.auth_service import AuthService
 from app.services.comment_service import CommentService
 from app.services.comment_validator import CommentValidator
 from app.services.comment_view_builder import CommentViewBuilder
 from app.services.document_access_policy import DocumentAccessPolicy
-from app.services.document_event_service import DocumentEventService
 from app.services.document_service import DocumentService
 from app.services.document_sharing_service import DocumentSharingService
 from app.services.document_upload_validator import DocumentUploadValidator
@@ -44,9 +38,6 @@ class ApplicationContainer:
     document_service: DocumentService
     document_sharing_service: DocumentSharingService
     comment_service: CommentService
-    document_event_service: DocumentEventService
-    # Kept so that whoever owns the application (a test, a shutdown hook) can stop its thread.
-    event_broadcaster: PostgresEventBroadcaster
 
 
 def build_application_container(settings: Settings) -> ApplicationContainer:
@@ -83,22 +74,12 @@ def build_application_container(settings: Settings) -> ApplicationContainer:
         access_policy=document_access_policy,
         clock=clock,
     )
-    comment_view_builder = CommentViewBuilder()
     comment_service = CommentService(
         unit_of_work_factory=unit_of_work_factory,
         access_policy=document_access_policy,
         validator=CommentValidator(),
-        view_builder=comment_view_builder,
+        view_builder=CommentViewBuilder(),
         clock=clock,
-    )
-    event_broadcaster = PostgresEventBroadcaster(
-        connection_string=to_libpq_connection_string(settings.database_url),
-        event_loader=NotificationEventLoader(unit_of_work_factory, comment_view_builder),
-    )
-    document_event_service = DocumentEventService(
-        unit_of_work_factory=unit_of_work_factory,
-        access_policy=document_access_policy,
-        event_broadcaster=event_broadcaster,
     )
     return ApplicationContainer(
         settings=settings,
@@ -107,6 +88,4 @@ def build_application_container(settings: Settings) -> ApplicationContainer:
         document_service=document_service,
         document_sharing_service=document_sharing_service,
         comment_service=comment_service,
-        document_event_service=document_event_service,
-        event_broadcaster=event_broadcaster,
     )
