@@ -4,25 +4,12 @@ from flask import Flask, jsonify
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException, MethodNotAllowed, RequestEntityTooLarge
 
-from app.domain.exceptions import (
-    ConflictError,
-    DomainError,
-    FileTooLargeError,
-    InvalidInputError,
-    NotAuthenticatedError,
-    NotFoundError,
-    PermissionDeniedError,
+from app.controllers.error_response_format import (
+    build_error_body,
+    build_error_code_from_http_phrase,
+    determine_http_status_of_domain_error,
 )
-
-# A new error only needs to extend the right category to get its status.
-_STATUS_BY_ERROR_CATEGORY: dict[type[DomainError], HTTPStatus] = {
-    InvalidInputError: HTTPStatus.BAD_REQUEST,
-    NotAuthenticatedError: HTTPStatus.UNAUTHORIZED,
-    PermissionDeniedError: HTTPStatus.FORBIDDEN,
-    NotFoundError: HTTPStatus.NOT_FOUND,
-    ConflictError: HTTPStatus.CONFLICT,
-    FileTooLargeError: HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-}
+from app.domain.exceptions import DomainError, FileTooLargeError
 
 
 def register_error_handlers(flask_app: Flask) -> None:
@@ -47,8 +34,8 @@ def _respond_to_http_exception(error: HTTPException) -> ResponseReturnValue:
     """Gives the errors raised by the web framework itself, such as a path that matches no
     endpoint (including an id that is not a number) or a method an endpoint does not accept,
     the same JSON format as every other error instead of an HTML page."""
-    code = error.name.lower().replace(" ", "_")
-    response = jsonify(_build_error_body(code, error.description or error.name, {}))
+    code = build_error_code_from_http_phrase(error.name)
+    response = jsonify(build_error_body(code, error.description or error.name, {}))
     response.status_code = error.code or HTTPStatus.INTERNAL_SERVER_ERROR
     if isinstance(error, MethodNotAllowed) and error.valid_methods:
         response.headers["Allow"] = ", ".join(error.valid_methods)
@@ -56,16 +43,5 @@ def _respond_to_http_exception(error: HTTPException) -> ResponseReturnValue:
 
 
 def _respond_to_domain_error(error: DomainError) -> ResponseReturnValue:
-    body = _build_error_body(error.error_code, error.message, error.details)
-    return jsonify(body), _status_for(error)
-
-
-def _build_error_body(code: str, message: str, details: dict[str, object]) -> dict[str, object]:
-    return {"error": {"code": code, "message": message, "details": details}}
-
-
-def _status_for(error: DomainError) -> HTTPStatus:
-    for error_category, status in _STATUS_BY_ERROR_CATEGORY.items():
-        if isinstance(error, error_category):
-            return status
-    return HTTPStatus.INTERNAL_SERVER_ERROR
+    body = build_error_body(error.error_code, error.message, error.details)
+    return jsonify(body), determine_http_status_of_domain_error(error)
