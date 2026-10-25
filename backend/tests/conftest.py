@@ -1,8 +1,9 @@
 """Shared fixtures. Tests that need PostgreSQL use a separate, disposable database."""
 
+import asyncio
 import os
 from collections.abc import Iterator
-from typing import cast
+from typing import Any
 
 import psycopg
 import pytest
@@ -14,8 +15,6 @@ from psycopg import sql
 from sqlalchemy import Engine
 
 from app import create_app
-from app.container import ApplicationContainer
-from app.controllers.application_container_access import CONTAINER_EXTENSION_KEY
 from app.repositories.sqlalchemy_persistence.database_engine import create_database_engine
 from app.repositories.sqlalchemy_persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWorkFactory,
@@ -39,6 +38,16 @@ _PRESERVED_TABLE_NAMES = ("alembic_version",)
 _MIGRATION_DATABASE_SUFFIX = "_migration"
 # At least 32 bytes, which HS256 needs for the signing key to count as strong.
 TEST_JWT_SECRET_KEY = "test-only-secret-key-of-at-least-32-bytes"
+
+
+@pytest.fixture
+def anyio_backend() -> tuple[str, dict[str, Any]]:
+    """Runs async tests on asyncio with a selector-based event loop.
+
+    psycopg's asynchronous connections refuse the `ProactorEventLoop` that asyncio uses by
+    default on Windows. On other systems this is the loop asyncio would pick anyway.
+    """
+    return "asyncio", {"loop_factory": asyncio.SelectorEventLoop}
 
 
 @pytest.fixture(scope="session")
@@ -112,13 +121,8 @@ def test_settings() -> Settings:
 
 
 @pytest.fixture
-def flask_app(test_settings: Settings) -> Iterator[Flask]:
-    flask_app = create_app(test_settings)
-    yield flask_app
-    # A test that opened an event stream started the thread that listens for notifications.
-    cast(
-        ApplicationContainer, flask_app.extensions[CONTAINER_EXTENSION_KEY]
-    ).event_broadcaster.stop()
+def flask_app(test_settings: Settings) -> Flask:
+    return create_app(test_settings)
 
 
 @pytest.fixture

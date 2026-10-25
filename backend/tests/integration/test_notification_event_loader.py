@@ -19,6 +19,8 @@ from app.server_events.postgres.notification_event_loader import NotificationEve
 from app.services.comment_view_builder import CommentViewBuilder
 from tests.integration.builders import FIXED_TIME, add_comment, add_document, add_user
 
+pytestmark = pytest.mark.anyio
+
 NOT_AN_EXISTING_COMMENT_ID = 888888
 
 
@@ -27,7 +29,7 @@ def event_loader(unit_of_work_factory: UnitOfWorkFactory) -> NotificationEventLo
     return NotificationEventLoader(unit_of_work_factory, CommentViewBuilder())
 
 
-def test_a_created_comment_is_loaded_in_full(
+async def test_a_created_comment_is_loaded_in_full(
     unit_of_work_factory: UnitOfWorkFactory, event_loader: NotificationEventLoader
 ) -> None:
     with unit_of_work_factory.create_unit_of_work() as unit_of_work:
@@ -44,7 +46,7 @@ def test_a_created_comment_is_loaded_in_full(
         )
         unit_of_work.commit()
 
-    event = event_loader.load_event(
+    event = await event_loader.load_event(
         CommentNotification(EventType.COMMENT_CREATED, document.document_id, comment.comment_id)
     )
 
@@ -59,7 +61,7 @@ def test_a_created_comment_is_loaded_in_full(
     assert event.comment.created_at == FIXED_TIME
 
 
-def test_an_updated_comment_is_loaded_as_it_is_now(
+async def test_an_updated_comment_is_loaded_as_it_is_now(
     unit_of_work_factory: UnitOfWorkFactory, event_loader: NotificationEventLoader
 ) -> None:
     with unit_of_work_factory.create_unit_of_work() as unit_of_work:
@@ -71,7 +73,7 @@ def test_an_updated_comment_is_loaded_as_it_is_now(
         )
         unit_of_work.commit()
 
-    event = event_loader.load_event(
+    event = await event_loader.load_event(
         CommentNotification(EventType.COMMENT_UPDATED, document.document_id, comment.comment_id)
     )
 
@@ -82,7 +84,7 @@ def test_an_updated_comment_is_loaded_as_it_is_now(
     assert event.comment.last_edited_by.username == "alice"
 
 
-def test_a_comment_deleted_since_is_not_loaded(
+async def test_a_comment_deleted_since_is_not_loaded(
     unit_of_work_factory: UnitOfWorkFactory, event_loader: NotificationEventLoader
 ) -> None:
     with unit_of_work_factory.create_unit_of_work() as unit_of_work:
@@ -90,7 +92,7 @@ def test_a_comment_deleted_since_is_not_loaded(
         document = add_document(unit_of_work, alice)
         unit_of_work.commit()
 
-    event = event_loader.load_event(
+    event = await event_loader.load_event(
         CommentNotification(
             EventType.COMMENT_CREATED, document.document_id, NOT_AN_EXISTING_COMMENT_ID
         )
@@ -99,21 +101,21 @@ def test_a_comment_deleted_since_is_not_loaded(
     assert event is None
 
 
-def test_a_deleted_comment_needs_no_loading(event_loader: NotificationEventLoader) -> None:
-    event = event_loader.load_event(CommentNotification(EventType.COMMENT_DELETED, 7, 103))
+async def test_a_deleted_comment_needs_no_loading(event_loader: NotificationEventLoader) -> None:
+    event = await event_loader.load_event(CommentNotification(EventType.COMMENT_DELETED, 7, 103))
 
     assert event == CommentDeleted(comment_id=103)
 
 
-def test_a_document_deletion_needs_no_loading(event_loader: NotificationEventLoader) -> None:
-    assert event_loader.load_event(DocumentDeletedNotification(7)) == DocumentDeleted()
+async def test_a_document_deletion_needs_no_loading(event_loader: NotificationEventLoader) -> None:
+    assert await event_loader.load_event(DocumentDeletedNotification(7)) == DocumentDeleted()
 
 
-def test_a_revocation_needs_no_loading(event_loader: NotificationEventLoader) -> None:
-    assert event_loader.load_event(AccessRevokedNotification(7, 51)) == AccessRevoked(51)
+async def test_a_revocation_needs_no_loading(event_loader: NotificationEventLoader) -> None:
+    assert await event_loader.load_event(AccessRevokedNotification(7, 51)) == AccessRevoked(51)
 
 
-def test_a_comment_whose_document_vanished_while_loading_is_not_loaded(
+async def test_a_comment_whose_document_vanished_while_loading_is_not_loaded(
     unit_of_work_factory: UnitOfWorkFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with unit_of_work_factory.create_unit_of_work() as unit_of_work:
@@ -130,7 +132,7 @@ def test_a_comment_whose_document_vanished_while_loading_is_not_loaded(
     )
     event_loader = NotificationEventLoader(unit_of_work_factory, CommentViewBuilder())
 
-    event = event_loader.load_event(
+    event = await event_loader.load_event(
         CommentNotification(EventType.COMMENT_CREATED, document.document_id, comment.comment_id)
     )
 

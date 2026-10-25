@@ -12,18 +12,21 @@ from app.server_events.subscriber_registry import SubscriberRegistry
 
 logger = logging.getLogger(__name__)
 
-# How long the first subscriber of a process waits for the listener to be connected. The
-# listener normally needs a few milliseconds; the limit only keeps a request from hanging
+# How long a new stream waits for the listener to be connected. The listener normally needs a
+# few milliseconds after the application starts; the limit only keeps a request from hanging
 # when the database is unreachable (the listener then closes the subscription once it connects).
 _LISTENER_READY_TIMEOUT_SECONDS = 5.0
 
 
 class PostgresEventBroadcaster(EventBroadcaster):
-    """Delivers the events of every server process to the streams of this one.
+    """Delivers the events of every process that changes data to the streams of this one.
 
-    Each process has one instance, with one listener thread. A notification published by any
-    process reaches every instance through PostgreSQL, and each instance puts the event into
-    the queue of its own subscriptions for that document.
+    Each events-service process has one instance, with one listener task. A notification
+    published by the REST API reaches every instance through PostgreSQL, and each instance puts
+    the event into the queue of its own subscriptions for that document.
+
+    `start` and `stop` belong to the application's lifespan, and everything runs on the event
+    loop of the process.
     """
 
     def __init__(self, connection_string: str, event_loader: NotificationEventLoader) -> None:
@@ -36,32 +39,31 @@ class PostgresEventBroadcaster(EventBroadcaster):
             on_events_possibly_missed=self._registry.close_all_subscriptions,
         )
 
-    def subscribe(self, document_id: int, user_id: int) -> EventSubscription:
-        # The thread starts on first use rather than at startup: a process that never serves
-        # a stream (a test, a migration command) then never opens the extra connection, and
-        # the thread is always created inside the worker process, not before gunicorn forks.
+    def start(self) -> None:
         self._listener.start()
-        # Registering only after LISTEN is active means no event can slip by unseen.
-        self._listener.wait_until_listening(_LISTENER_READY_TIMEOUT_SECONDS)
-        return self._registry.register_subscription(document_id, user_id)
 
-    def stop(self) -> None:
-        """Stops the listener thread and ends every open stream. Used by tests and shutdown."""
-        self._listener.stop()
+    async def stop(self) -> None:
+        """Stops the listener and ends every open stream."""
+        await self._listener.stop()
         self._registry.close_all_subscriptions()
+
+    async def subscribe(self, document_id: int, user_id: int) -> EventSubscription:
+        # Registering only after LISTEN is active means no event can slip by unseen.
+        await self._listener.wait_until_listening(_LISTENER_READY_TIMEOUT_SECONDS)
+        return self._registry.register_subscription(document_id, user_id)
 
     def count_open_subscriptions(self) -> int:
         return self._registry.count_open_subscriptions()
 
-    def _deliver_notification(self, payload: str) -> None:
-        # Runs on the listener thread, which must survive whatever one notification does.
+    async def _deliver_notification(self, payload: str) -> None:
+        # Runs on the listener task, which must survive whatever one notification does.
         try:
             notification = decode_event_notification(payload)
             # Every process receives every notification, so most are for documents nobody
             # here has open; skipping them saves the query that loads the comment.
             if not self._registry.has_subscriptions_of_document(notification.document_id):
                 return
-            event = self._event_loader.load_event(notification)
+            event = await self._event_loader.load_event(notification)
             if event is not None:
                 self._registry.deliver_event(notification.document_id, event)
         except Exception:

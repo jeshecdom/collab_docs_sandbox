@@ -1,3 +1,5 @@
+import asyncio
+
 from app.domain.exceptions import DocumentNotFoundError
 from app.repositories.unit_of_work import UnitOfWorkFactory
 from app.server_events.event_notification import (
@@ -28,7 +30,7 @@ class NotificationEventLoader:
         self._unit_of_work_factory = unit_of_work_factory
         self._view_builder = view_builder
 
-    def load_event(self, notification: EventNotification) -> DocumentEvent | None:
+    async def load_event(self, notification: EventNotification) -> DocumentEvent | None:
         """Returns None when the event is no longer worth sending: its comment or document
         was deleted since, and viewers learn that from the deletion event."""
         if isinstance(notification, DocumentDeletedNotification):
@@ -37,7 +39,10 @@ class NotificationEventLoader:
             return AccessRevoked(notification.user_id)
         if notification.event_type is EventType.COMMENT_DELETED:
             return CommentDeleted(notification.comment_id)
-        return self._load_created_or_updated_comment_event(notification)
+        # Compromise: the repositories are synchronous, and calling them on the event loop
+        # would stop every stream of the process for as long as the query takes, so the query
+        # runs in a worker thread.
+        return await asyncio.to_thread(self._load_created_or_updated_comment_event, notification)
 
     def _load_created_or_updated_comment_event(
         self, notification: CommentNotification

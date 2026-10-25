@@ -223,25 +223,29 @@ def test_sharing_a_document_publishes_nothing() -> None:
 # --- subscribers receive what was published ---
 
 
-def test_a_subscriber_of_the_document_receives_the_events_in_order() -> None:
+@pytest.mark.anyio
+async def test_a_subscriber_of_the_document_receives_the_events_in_order() -> None:
     setup = build_setup()
     alice, bob, document_id = set_up_shared_document(setup)
-    subscription = setup.database.event_broadcaster.subscribe(document_id, alice.user_id)
+    subscription = await setup.database.event_broadcaster.subscribe(document_id, alice.user_id)
 
     comment = post_comment(setup, bob, document_id, "Which world?")
     setup.comment_service.delete_comment(bob, document_id, comment.comment_id)
 
-    assert subscription.wait_for_next_event(0) == CommentCreated(comment)
-    assert subscription.wait_for_next_event(0) == CommentDeleted(comment.comment_id)
-    assert subscription.wait_for_next_event(0) is None
+    assert await subscription.wait_for_next_event(0) == CommentCreated(comment)
+    assert await subscription.wait_for_next_event(0) == CommentDeleted(comment.comment_id)
+    assert await subscription.wait_for_next_event(0) is None
 
 
-def test_a_subscriber_of_another_document_receives_nothing() -> None:
+@pytest.mark.anyio
+async def test_a_subscriber_of_another_document_receives_nothing() -> None:
     setup = build_setup()
     alice, bob, document_id = set_up_shared_document(setup)
     other_document_id = setup.add_document(alice, "other.txt", "Other text", NOON)
-    subscription = setup.database.event_broadcaster.subscribe(other_document_id, alice.user_id)
+    subscription = await setup.database.event_broadcaster.subscribe(
+        other_document_id, alice.user_id
+    )
 
     post_comment(setup, bob, document_id, "Which world?")
 
-    assert subscription.wait_for_next_event(0) is None
+    assert await subscription.wait_for_next_event(0) is None
