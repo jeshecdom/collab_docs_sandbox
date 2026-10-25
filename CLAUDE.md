@@ -144,8 +144,9 @@ Frontend layers: `api/` → `domain/` → `realtime/` → `pages/` and `componen
 - Backend tests (from `backend/`, database running): `.\.venv\Scripts\pytest`
 - Backend lint/type check (from `backend/`): `.\.venv\Scripts\ruff check .`, `.\.venv\Scripts\ruff format --check .`, `.\.venv\Scripts\mypy`
 - Database migrations (from `backend/`): `.\.venv\Scripts\alembic upgrade head` / `alembic downgrade base`
-- Backend dev server (from `backend/`): `.\.venv\Scripts\flask --app app run --port 8000`
-- Frontend dev server (from `frontend/`): `npm run dev` (http://localhost:5173, proxies `/api` to the backend)
+- Backend dev server, REST API (from `backend/`): `.\.venv\Scripts\flask --app app run --port 8000`
+- Events service dev server (from `backend/`): `.\.venv\Scripts\uvicorn app.events_application:create_events_app --factory --port 8001 --loop asyncio:SelectorEventLoop --env-file ..\.env` (the `--loop` flag is required on Windows)
+- Frontend dev server (from `frontend/`): `npm run dev` (http://localhost:5173, proxies the stream path to the events service and the rest of `/api` to the REST API)
 - Frontend tests (from `frontend/`): `npm test`
 - Frontend lint/type check (from `frontend/`): `npm run lint`, `npm run format:check`, `npm run typecheck`
 - On macOS/Linux use `.venv/bin/` instead of `.\.venv\Scripts\`.

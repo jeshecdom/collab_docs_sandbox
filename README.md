@@ -29,27 +29,47 @@ On macOS or Linux use `cp`, `python3.12` and `.venv/bin/` instead.
 
 ## Run in development
 
+The backend is two processes: the REST API (Flask) and the events service (Starlette), which only
+holds the real-time event streams. Vite sends the stream path to the events service and the rest
+of `/api` to the REST API, as nginx does in production.
+
 ```powershell
 docker compose up db                                  # database
-cd backend; .\.venv\Scripts\flask --app app run --port 8000
+cd backend; .\.venv\Scripts\flask --app app run --port 8000      # REST API
+cd backend; .\.venv\Scripts\uvicorn app.events_application:create_events_app --factory --port 8001 --loop asyncio:SelectorEventLoop --env-file ..\.env
 cd frontend; npm run dev                              # http://localhost:5173
 ```
 
 `http://localhost:5173/api/v1/health` should answer `{"status": "ok"}` through the Vite proxy.
 
+`--loop asyncio:SelectorEventLoop` is needed on Windows, where asyncio defaults to a loop that
+psycopg's asynchronous connections refuse (the service stops at startup and says so). On other
+systems it changes nothing, so it is safe to keep in the command.
+
 ## Real-time events
 
-`GET /api/v1/documents/{id}/events` streams comment changes as Server-Sent Events. The Flask
-development server is enough for one stream at a time; to see events cross worker processes,
-run the backend under gunicorn (Linux, macOS or a container; gunicorn does not run on Windows):
+`GET /api/v1/documents/{id}/events` streams comment changes as Server-Sent Events. It is served by
+the events service on port 8001, which holds each stream in a few kilobytes of memory instead of a
+thread. To watch a stream, with both services running:
 
 ```bash
-cd backend
-gunicorn -c gunicorn.conf.py --bind 127.0.0.1:8000 "app:create_app()"
-
 # Terminal 1: prints every event of document 1 as it happens
-curl -N http://localhost:8000/api/v1/documents/1/events -H "Authorization: Bearer $ACCESS_TOKEN"
-# Terminal 2: post a comment on document 1 and watch it appear in terminal 1
+curl -N http://localhost:8001/api/v1/documents/1/events -H "Authorization: Bearer $ACCESS_TOKEN"
+# Terminal 2: post a comment on document 1 through the REST API and watch it appear in terminal 1
+```
+
+The REST API runs under gunicorn outside development (Linux or a container; gunicorn does not run
+on Windows): `gunicorn -c gunicorn.conf.py --bind 127.0.0.1:8000 "app:create_app()"`.
+
+### Load check
+
+`backend/scripts/load_check_event_streams.py` opens many streams against one events worker, posts
+one comment through the REST API, and reports how many streams received it and how fast. Run it
+on Linux or in a container: on Windows, asyncio's selector loop handles at most about 500
+connections. Raise the open-file limit first (`ulimit -n 65536`).
+
+```bash
+python scripts/load_check_event_streams.py --streams 2000
 ```
 
 ## Database migrations
