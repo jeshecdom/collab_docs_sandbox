@@ -202,7 +202,7 @@ The backend is a Flask application in three layers, where each layer depends onl
 
 - `DocumentContentRepository`: stores and fetches content by `document_id`. The v1 implementation uses the `document_contents` table; a future S3 implementation would change only this class.
 - `EventPublisher`: `publish(document_id, event)`. Services reach it as a member of the unit of work (`unit_of_work.event_publisher`), because an event must belong to the same database transaction as the change that caused it. The SQLAlchemy implementation sends `NOTIFY` through the unit of work's own session, so SQLAlchemy stays inside the persistence layer. The fake unit of work hands the event to an `InMemoryEventBroadcaster` only when it commits, as the database does. See section 12.
-- `EventBroadcaster`: `subscribe(document_id) -> EventSubscription`, the receiving side. Implementations: `InMemoryEventBroadcaster` (unit tests) and `PostgresEventBroadcaster` (all running environments, owns the listener thread and the subscriber queues). It has no `publish`.
+- `EventBroadcaster`: `subscribe(document_id, user_id) -> EventSubscription`, the receiving side. It takes the user because `access.revoked` must reach only the revoked user's streams, and a subscription that does not know whose it is cannot be filtered. Implementations: `InMemoryEventBroadcaster` (unit tests) and `PostgresEventBroadcaster` (all running environments, owns the listener thread and the subscriber queues). It has no `publish`.
 - The event types, `EventPublisher`, `EventBroadcaster`, `EventSubscription` and the in-memory implementation live in the package `app/server_events/`, which is not a service. Its interfaces import nothing from `services/` or `repositories/`, so services and repositories can depend on them without import cycles. The `PostgresEventBroadcaster` is in a subpackage, may depend on repositories and `CommentViewBuilder` (to load full comments), and is chosen only in the composition root. The events endpoint is a controller in the usual place.
 - `PasswordHasher` and `AccessTokenIssuer`: wrap Argon2 and JWT so services can be tested with fakes.
 - `Clock`: provides the current time, so time-dependent rules are testable.
@@ -453,6 +453,8 @@ event: comment.deleted
 data: {"comment_id": 103}
 
 ```
+
+**Stream opened.** As soon as a stream opens, the server writes the SSE comment line `: stream opened`. A WSGI server sends the response headers together with the first bytes of the body, so without this line the client would not learn that the stream is open until the first event or heartbeat, up to 20 seconds later, which would delay the "Live" badge (FR-H9) and the refetch of the comments that follows every open.
 
 **Heartbeat.** When no event has been sent for 20 seconds, the server writes an SSE comment line (`: heartbeat`) so proxies do not close an idle connection.
 
