@@ -191,7 +191,7 @@ The backend is one Python codebase in three layers, where each layer depends onl
 
 **Stack.** Python 3.12, Flask (app factory pattern, blueprints), Starlette (events service), SQLAlchemy 2.x ORM, Alembic migrations, psycopg 3, PyJWT, argon2-cffi, pydantic for request/response schemas, gunicorn with `gthread` workers (REST API), uvicorn (events service), pytest.
 
-**Synchronous and asynchronous code.** Services and repositories stay synchronous. The events service runs everything on one asyncio event loop per process and must never block it, so it calls the synchronous services and repositories (the access check when a stream opens, loading a full comment for an event) in a worker thread with `asyncio.to_thread`. Only the code that waits on connections is asynchronous: the stream endpoint, the event subscriptions and the notification listener.
+**Synchronous and asynchronous code.** Services and repositories stay synchronous. The events service runs everything on one asyncio event loop per process and must never block it, so it calls the synchronous services and repositories (the access check when a stream opens, loading a full comment for an event) in a worker thread with `asyncio.to_thread`. Only the code that waits on connections is asynchronous: the stream endpoint, the event subscriptions, the notification listener and `DocumentEventService`, the one service that awaits a subscription.
 
 **Layers.**
 
@@ -471,8 +471,8 @@ data: {"comment_id": 103}
 1. When a service in the REST API changes a comment, it calls `unit_of_work.event_publisher.publish(...)`, which runs `NOTIFY document_events, '<payload>'` through the unit of work's session, **inside the same transaction**. PostgreSQL delivers notifications only on commit, so a rolled-back change produces no event.
 2. The payload contains only ids, for example `{"type":"comment.created","document_id":7,"comment_id":42}`, because NOTIFY payloads are limited to about 8000 bytes.
 3. Each events-service worker process runs one listener task on its event loop, with its own asynchronous database connection that executes `LISTEN document_events`. The task starts when the application starts and stops when it shuts down.
-4. On each notification for a document that has open streams in this process, the listener loads the full comment once (for created and updated events, in a worker thread, through the synchronous repositories), encodes the event once, and puts it into the queue of every local subscription for that document.
-5. Each stream's generator wakes up and writes the event to its client.
+4. On each notification for a document that has open streams in this process, the listener loads the full comment once (for created and updated events, in a worker thread, through the synchronous repositories) and puts the event into the queue of every local subscription for that document. Notifications are handled one at a time, in order.
+5. Each stream's generator wakes up and writes the event to its client. The text of an event is encoded once, by the first stream that writes it; the other streams of the process reuse it.
 
 **Missed events.** Events are not stored or replayed. Clients refetch the full comment list every time the stream opens or reopens, which makes the system correct across disconnects.
 
@@ -481,7 +481,9 @@ The server ends a stream by itself whenever it cannot be sure the stream saw eve
 - When an events-service worker's listener loses its database connection, the worker closes all its open streams. PostgreSQL keeps no notifications for a client that is not connected, so anything published meanwhile is lost to them. The listener reconnects by itself, waiting longer after each failed attempt.
 - When a client reads so slowly that its stream has a large backlog of events waiting (1000), the server closes that stream rather than hold an ever-growing backlog in memory.
 
-**Closed connections.** When a client closes its connection, the server cancels that stream's generator at once and releases its subscription; it does not wait for the next write to fail.
+**Closed connections.** When a client closes its connection, the server stops that stream at once and releases its subscription; it does not wait for the next write to fail.
+
+**Shutdown.** When the events service is stopped, uvicorn stops accepting connections and waits `--timeout-graceful-shutdown` seconds (5) for the streams to end by themselves, which an idle stream never does. It then cancels the streams still open, which breaks their connections in the middle of the response; clients treat that like any lost connection and reconnect to the next process, refetching the comments.
 
 **Server process model.**
 
@@ -638,7 +640,7 @@ README.md
 
 **Backend container.** On start it runs `alembic upgrade head`, then `gunicorn --worker-class gthread --workers 2 --threads 8 --bind 0.0.0.0:8000`.
 
-**Events container.** Runs `uvicorn app.events_application:create_events_app --factory --host 0.0.0.0 --port 8001`. It never runs migrations: only the backend container does.
+**Events container.** Runs `uvicorn app.events_application:create_events_app --factory --host 0.0.0.0 --port 8001 --timeout-graceful-shutdown 5`. It never runs migrations: only the backend container does.
 
 **Frontend container.** Multi-stage build: Node 22 builds the app, then `nginx:1.27-alpine` serves `dist/`. Its `nginx.conf` must:
 
@@ -664,7 +666,7 @@ networks:
     external: true
 ```
 
-**Local development without Docker.** Vite's dev server proxies the events path to the events service at `http://localhost:8001` and the rest of `/api` to the REST API at `http://localhost:8000`, so the browser sees one origin in development too. Both run directly from `backend/`: Flask's development server for the REST API, and uvicorn for the events service (which, unlike gunicorn, also runs on Windows).
+**Local development without Docker.** Vite's dev server proxies the events path to the events service at `http://localhost:8001` and the rest of `/api` to the REST API at `http://localhost:8000`, so the browser sees one origin in development too. Both run directly from `backend/`: Flask's development server for the REST API, and uvicorn for the events service (which, unlike gunicorn, also runs on Windows). On Windows the events service must be started with `--loop asyncio:SelectorEventLoop`, because psycopg's asynchronous connections refuse the `ProactorEventLoop` that asyncio uses there by default; the service checks this at startup and stops with a message naming the flag. The flag changes nothing on other systems. A selector loop on Windows handles about 500 connections, so load tests of the events service run on Linux or in a container.
 
 **Server prerequisites (one-time, not part of this repository).**
 
