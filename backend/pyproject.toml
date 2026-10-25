@@ -21,7 +21,7 @@ python_version = "3.12"
 strict = true
 # Reports uses of anything marked @deprecated in the libraries and the standard library.
 enable_error_code = ["deprecated"]
-files = ["app", "alembic", "tests"]
+files = ["app", "alembic", "scripts", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
