@@ -50,6 +50,14 @@ Backend layers: controllers → services → repositories.
 - Errors: raise domain exceptions with stable error codes; one handler maps
   them to the JSON error format in the spec.
 
+Backend folders: `app/` is a shared core (`domain/`, `repositories/`, `services/`,
+`server_events/`, `http_shared/`) plus two thin applications, `rest_api/` (Flask) and
+`events_service/` (Starlette). An application folder holds only what depends on its web
+framework: controllers or endpoints, the authentication decorator, error handlers, composition
+root and factory. Never copy a service or repository into an application, never import one
+application from the other or from the shared core, and never use a web framework outside its
+own application. `tests/unit/test_application_boundaries.py` enforces this.
+
 Frontend layers: `api/` → `domain/` → `realtime/` → `pages/` and `components/`.
 - Components never call `fetch` and never do offset arithmetic.
 - Offset conversion lives only in `domain/textOffsets.ts`.
@@ -144,8 +152,8 @@ Frontend layers: `api/` → `domain/` → `realtime/` → `pages/` and `componen
 - Backend tests (from `backend/`, database running): `.\.venv\Scripts\pytest`
 - Backend lint/type check (from `backend/`): `.\.venv\Scripts\ruff check .`, `.\.venv\Scripts\ruff format --check .`, `.\.venv\Scripts\mypy`
 - Database migrations (from `backend/`): `.\.venv\Scripts\alembic upgrade head` / `alembic downgrade base`
-- Backend dev server, REST API (from `backend/`): `.\.venv\Scripts\flask --app app run --port 8000`
-- Events service dev server (from `backend/`): `.\.venv\Scripts\uvicorn app.events_application:create_events_app --factory --port 8001 --loop asyncio:SelectorEventLoop --env-file ..\.env` (the `--loop` flag is required on Windows)
+- Backend dev server, REST API (from `backend/`): `.\.venv\Scripts\flask --app app.rest_api run --port 8000`
+- Events service dev server (from `backend/`): `.\.venv\Scripts\uvicorn app.events_service:create_events_app --factory --port 8001 --loop asyncio:SelectorEventLoop --env-file ..\.env` (the `--loop` flag is required on Windows)
 - Frontend dev server (from `frontend/`): `npm run dev` (http://localhost:5173, proxies the stream path to the events service and the rest of `/api` to the REST API)
 - Frontend tests (from `frontend/`): `npm test`
 - Frontend lint/type check (from `frontend/`): `npm run lint`, `npm run format:check`, `npm run typecheck`

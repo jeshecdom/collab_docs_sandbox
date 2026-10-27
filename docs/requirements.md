@@ -191,11 +191,13 @@ The backend is one Python codebase in three layers, where each layer depends onl
 
 **Stack.** Python 3.12, Flask (app factory pattern, blueprints), Starlette (events service), SQLAlchemy 2.x ORM, Alembic migrations, psycopg 3, PyJWT, argon2-cffi, pydantic for request/response schemas, gunicorn with `gthread` workers (REST API), uvicorn (events service), pytest.
 
+**Folder layout.** `backend/app/` holds one shared core and two thin applications. The core is used by both applications: `domain/`, `repositories/` (the only code that uses SQLAlchemy), `services/` (all business rules), `server_events/` (the interfaces and the event types; its `postgres/` subpackage is the implementation that only the events service chooses) and `http_shared/` (what both HTTP interfaces have in common: URL prefixes, the error format, bearer-token parsing and the response models of data that both send). Each application adds only what belongs to its web framework: `rest_api/` (Flask: controllers, request validation, the authentication decorator, the error handler, the composition root and the factory) and `events_service/` (Starlette: the stream endpoint, its authentication decorator, error handlers, composition root and factory). Same-named files in the two applications, such as `container.py` and `require_authentication.py`, do the same job for their framework. `settings.py` stays at the root. Which application uses a service is decided only by that application's composition root: there are no per-application copies of services or repositories. The core never imports an application, the applications never import each other, and a web framework is imported only inside its own application; a test enforces these rules.
+
 **Synchronous and asynchronous code.** Services and repositories stay synchronous. The events service runs everything on one asyncio event loop per process and must never block it, so it calls the synchronous services and repositories (the access check when a stream opens, loading a full comment for an event) in a worker thread with `asyncio.to_thread`. Only the code that waits on connections is asynchronous: the stream endpoint, the event subscriptions, the notification listener and `DocumentEventService`, the one service that awaits a subscription.
 
 **Layers.**
 
-1. **Controllers**: Flask blueprints under `/api/v1` in `controllers/`, and the events service's stream endpoint in `events_application/`. They parse and validate requests with pydantic schemas, call one service method, and serialize the result. They contain no business rules and never touch the database.
+1. **Controllers**: Flask blueprints under `/api/v1` in `rest_api/controllers/`, and the events service's stream endpoint in `events_service/`. They parse and validate requests with pydantic schemas, call one service method, and serialize the result. They contain no business rules and never touch the database.
 2. **Services** (`services/`): all business rules and permission checks: `AuthService`, `UserService`, `DocumentService`, `DocumentSharingService`, `CommentService`, `DocumentEventService`, `DocumentAccessPolicy`. Services receive their dependencies (repositories, broadcaster, clock, password hasher, token issuer) through constructor injection.
 3. **Repositories** (`repositories/`): the only code that uses SQLAlchemy. Each is defined as an abstract interface plus a SQLAlchemy implementation: `UserRepository`, `DocumentRepository`, `DocumentContentRepository`, `DocumentShareRepository`, `DocumentParticipantRepository`, `CommentRepository`, `RefreshTokenRepository`.
 
@@ -214,7 +216,7 @@ The backend is one Python codebase in three layers, where each layer depends onl
 - `Clock`: provides the current time, so time-dependent rules are testable.
 - `DocumentUploadValidator`: one class owning all upload rules and normalization from FR-D2 and FR-D3. Limits come from configuration.
 
-**Composition roots.** Each application has one module that builds every concrete object it needs and wires them together: `app/container.py` for the REST API and `app/events_application/container.py` for the events service. They are the only places that choose implementations. The REST API never builds an `EventBroadcaster`; the events service never builds the services that change data.
+**Composition roots.** Each application has one module that builds every concrete object it needs and wires them together: `app/rest_api/container.py` for the REST API and `app/events_service/container.py` for the events service. They are the only places that choose implementations. The REST API never builds an `EventBroadcaster`; the events service never builds the services that change data.
 
 **Transactions.** One database transaction per request, opened and committed by a unit-of-work helper used by the services. Event notifications are sent inside that transaction (section 12).
 
@@ -638,9 +640,9 @@ README.md
 - read `POSTGRES_PASSWORD` and `JWT_SECRET_KEY` from `.env`;
 - publish **no** ports.
 
-**Backend container.** On start it runs `alembic upgrade head`, then `gunicorn --worker-class gthread --workers 2 --threads 8 --bind 0.0.0.0:8000`.
+**Backend container.** On start it runs `alembic upgrade head`, then `gunicorn --worker-class gthread --workers 2 --threads 8 --bind 0.0.0.0:8000 "app.rest_api:create_app()"`.
 
-**Events container.** Runs `uvicorn app.events_application:create_events_app --factory --host 0.0.0.0 --port 8001 --timeout-graceful-shutdown 5`. It never runs migrations: only the backend container does.
+**Events container.** Runs `uvicorn app.events_service:create_events_app --factory --host 0.0.0.0 --port 8001 --timeout-graceful-shutdown 5`. It never runs migrations: only the backend container does.
 
 **Frontend container.** Multi-stage build: Node 22 builds the app, then `nginx:1.27-alpine` serves `dist/`. Its `nginx.conf` must:
 

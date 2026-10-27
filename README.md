@@ -35,8 +35,8 @@ of `/api` to the REST API, as nginx does in production.
 
 ```powershell
 docker compose up db                                  # database
-cd backend; .\.venv\Scripts\flask --app app run --port 8000      # REST API
-cd backend; .\.venv\Scripts\uvicorn app.events_application:create_events_app --factory --port 8001 --loop asyncio:SelectorEventLoop --env-file ..\.env
+cd backend; .\.venv\Scripts\flask --app app.rest_api run --port 8000      # REST API
+cd backend; .\.venv\Scripts\uvicorn app.events_service:create_events_app --factory --port 8001 --loop asyncio:SelectorEventLoop --env-file ..\.env
 cd frontend; npm run dev                              # http://localhost:5173
 ```
 
@@ -45,6 +45,17 @@ cd frontend; npm run dev                              # http://localhost:5173
 `--loop asyncio:SelectorEventLoop` is needed on Windows, where asyncio defaults to a loop that
 psycopg's asynchronous connections refuse (the service stops at startup and says so). On other
 systems it changes nothing, so it is safe to keep in the command.
+
+## Backend layout
+
+`backend/app/` is a shared core plus two thin applications:
+
+- Shared by both: `domain/`, `repositories/`, `services/`, `server_events/` and `http_shared/`.
+- `rest_api/`: the Flask application (controllers, authentication, error handling, wiring).
+- `events_service/`: the Starlette application that holds the event streams.
+
+`tests/unit/test_application_boundaries.py` fails if the shared core imports an application, if
+one application imports the other, or if a web framework is used outside its own application.
 
 ## Real-time events
 
@@ -59,7 +70,7 @@ curl -N http://localhost:8001/api/v1/documents/1/events -H "Authorization: Beare
 ```
 
 The REST API runs under gunicorn outside development (Linux or a container; gunicorn does not run
-on Windows): `gunicorn -c gunicorn.conf.py --bind 127.0.0.1:8000 "app:create_app()"`.
+on Windows): `gunicorn -c gunicorn.conf.py --bind 127.0.0.1:8000 "app.rest_api:create_app()"`.
 
 ### Load check
 
