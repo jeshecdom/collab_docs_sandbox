@@ -13,7 +13,7 @@ import pytest
 from app.domain.comment_author import CommentAuthor
 from app.domain.comment_view import CommentView
 from app.domain.user_summary import UserSummary
-from app.events_application.server_sent_events import (
+from app.events_service.server_sent_events import (
     ServerSentEventResponse,
     encode_server_sent_event,
     generate_server_sent_events,

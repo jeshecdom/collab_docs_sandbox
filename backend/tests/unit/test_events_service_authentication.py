@@ -14,8 +14,8 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from app.domain.authenticated_user import AuthenticatedUser
-from app.events_application.error_handlers import ERROR_HANDLERS
-from app.events_application.require_authentication import (
+from app.events_service.error_handlers import ERROR_HANDLERS
+from app.events_service.require_authentication import (
     get_authenticated_user,
     require_authentication,
 )
@@ -51,7 +51,7 @@ async def client(token_issuer: JwtAccessTokenIssuer) -> AsyncIterator[httpx.Asyn
         access_token_authenticator=AccessTokenAuthenticator(token_issuer)
     )
     # These responses are complete, so the in-process transport is enough here, unlike for the
-    # endless event streams (see tests/api/events_service.py).
+    # endless event streams (see tests/events_service/running_service.py).
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=application), base_url="http://test"
     ) as test_client:

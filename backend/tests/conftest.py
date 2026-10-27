@@ -14,12 +14,12 @@ from flask.testing import FlaskClient
 from psycopg import sql
 from sqlalchemy import Engine
 
-from app import create_app
 from app.repositories.sqlalchemy_persistence.database_engine import create_database_engine
 from app.repositories.sqlalchemy_persistence.sqlalchemy_unit_of_work import (
     SqlAlchemyUnitOfWorkFactory,
 )
 from app.repositories.unit_of_work import UnitOfWorkFactory
+from app.rest_api import create_app
 from app.settings import Settings
 from tests.database_helpers import (
     build_alembic_config,
@@ -107,6 +107,17 @@ def database_engine(clean_database_url: str) -> Iterator[Engine]:
 @pytest.fixture
 def unit_of_work_factory(database_engine: Engine) -> UnitOfWorkFactory:
     return SqlAlchemyUnitOfWorkFactory(database_engine)
+
+
+def build_settings_for_database(database_url: str) -> Settings:
+    """The settings of a test that runs an application against the real test database."""
+    return Settings.from_environment(
+        {
+            "DATABASE_URL": database_url,
+            "JWT_SECRET_KEY": TEST_JWT_SECRET_KEY,
+            "REFRESH_COOKIE_SECURE": "true",
+        }
+    )
 
 
 @pytest.fixture

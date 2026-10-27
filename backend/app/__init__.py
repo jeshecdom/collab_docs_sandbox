@@ -1,4 +1,6 @@
-from app.application_factory import create_app
+"""CommentDocs backend.
 
-# Exposed so that `flask --app app run` finds the factory.
-__all__ = ["create_app"]
+Shared by both applications: `domain`, `repositories`, `services`, `server_events` and
+`http_shared`. Each application adds only what belongs to its web framework:
+`rest_api` (Flask) and `events_service` (Starlette).
+"""
