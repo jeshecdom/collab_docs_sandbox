@@ -568,7 +568,8 @@ Logged-in pages share `AppLayout` with a header: app name, current username, Log
 
 - Server state lives in TanStack Query under `["documents"]`, `["documents", id]`, `["documents", id, "content"]`, `["documents", id, "comments"]` and `["documents", id, "shares"]`.
 - SSE events edit the comments cache with `setQueryData`: created and updated events **upsert by `commentId`**, deleted events remove. Responses to the user's own create and edit go through the same upsert, so receiving a comment both from the POST and from SSE is harmless.
-- On every stream open or reopen, the comments query is invalidated, triggering a full refetch.
+- On every stream open or reopen, the comments query is invalidated, triggering a full refetch. The refetch starts only once the stream is confirmed open (its response has arrived), never in parallel with the request that opens it: the server registers the subscription before it answers, so every change after that moment reaches the client as an event, and no change can fall between what the refetch returns and the events that follow.
+- **Events that overlap a fetch.** A fetch of the comments returns the state the server read when it started, and its response can arrive after an event that is newer than that state. Applying the response then would undo the event: a comment deleted by a `comment.deleted` that arrived first would reappear, and stay until the next refetch. So when an event arrives while the comments are being fetched, the handler cancels that fetch (`cancelQueries`), applies the event to the cache, and then fetches again, which reads the state after the event's change was committed. When no fetch is in flight the event is only applied, with no refetch, so a busy document does not make every viewer refetch the whole list for every comment. When the comments are not in the cache yet, the event is not applied at all, because the fetch that follows contains its change.
 - On `document.deleted` or `access.revoked`, the page navigates to `/` with a notice.
 - UI state is local to `DocumentPage`: the clicked **offset** (not a segment object, since segments are recomputed whenever comments change), the hovered comment id, and the pending selection or draft.
 - Segments are derived with `useMemo` from the comments and the content length, never stored.
@@ -609,7 +610,7 @@ Every milestone ships with tests, and all tests must pass before a milestone is 
 | Real-time delivery | pytest with anyio's plugin, two broadcaster instances on one database | An event published by one instance reaches subscribers of the other; rolled-back transactions publish nothing; the listener reconnects after losing its connection |
 | Events service API | pytest, the events application served by uvicorn on a local port inside the test run, httpx reading the stream | Opening, authentication and access errors, every event type end to end, streams that end, subscriptions released when the client disconnects |
 | Frontend domain logic | Vitest | Segment computation (including the FR-H1 example), offset conversion with emoji and multi-line selections, permissions, colors |
-| Frontend components | Vitest + React Testing Library, API mocked | Forms, error display, side pane behavior, cache upserts from events |
+| Frontend components | Vitest + React Testing Library, API mocked | Forms, error display, side pane behavior, cache upserts from events, events that arrive while the comments are being fetched |
 
 The backend integration tests use a separate test database and run migrations before the suite. End-to-end browser tests are out of scope for v1.
 
