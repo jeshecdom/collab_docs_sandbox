@@ -48,7 +48,15 @@ class PostgresEventBroadcaster(EventBroadcaster):
         self._registry.close_all_subscriptions()
 
     async def subscribe(self, document_id: int, user_id: int) -> EventSubscription:
-        # Registering only after LISTEN is active means no event can slip by unseen.
+        # This wait is an optimization: removing it would leave the code correct. Correctness
+        # comes from the listener, which every time its LISTEN becomes active closes the
+        # subscriptions that exist at that moment, because they may have missed events
+        # published before LISTEN was up. Their clients then reconnect and refetch the comments.
+        # Without this wait, a subscription that arrives while the listener is not up yet (just
+        # after startup, or while it reconnects) would be closed by that cleanup immediately,
+        # forcing the client to subscribe again. Waiting first makes it register only once LISTEN
+        # is active, so it is never closed on arrival. If the listener does not come up within
+        # the timeout, the subscription is registered anyway and the cleanup closes it later.
         await self._listener.wait_until_listening(_LISTENER_READY_TIMEOUT_SECONDS)
         return self._registry.register_subscription(document_id, user_id)
 
