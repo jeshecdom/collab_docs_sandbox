@@ -307,7 +307,7 @@ M10 connects the document page to the event stream, so every viewer sees changes
 
 - `realtime/documentEventStream.ts` using `@microsoft/fetch-event-source` with the `Authorization` header, refresh on 401, and reconnection with exponential backoff and jitter.
 - `useDocumentEvents`: upsert or remove comments in the cache per event; invalidate the comments query on every open and reopen, starting the refetch only once the stream is confirmed open.
-- Events that overlap a fetch of the comments (spec section 14): an event that arrives while the comments are being fetched cancels that fetch, is applied to the cache, and restarts the fetch; an event with no fetch in flight is only applied; an event before the first load is not applied.
+- Events and fetches (spec section 14): every event is applied to the cache the same way, whatever the cache holds; a successful fetch replaces the whole list; an event that arrives while the comments are being fetched cancels that fetch, is applied, and starts a new fetch; an event with no fetch in flight is only applied.
 - Forced exit on `document.deleted` and `access.revoked`, with a notice on the welcome page.
 - `ConnectionStatusBadge`.
 
@@ -319,7 +319,8 @@ M10 connects the document page to the event stream, so every viewer sees changes
 - [ ] Deleting the document, or revoking access, sends the other viewer back to the welcome page with a notice.
 - [ ] Unit tests cover the cache reducer for each event type, including a duplicate `comment.created`.
 - [ ] Unit tests prove that an event is not undone by an older fetch: a `comment.deleted` that arrives while a fetch whose snapshot still contains the comment is in flight leaves the comment deleted once the fetch has been replaced.
-- [ ] Unit tests prove that an event with no fetch in flight causes no refetch, and that an event that arrives before the first load is not applied.
+- [ ] Unit tests prove that an event with no fetch in flight causes no refetch; that a `comment.deleted` for a comment the cache does not have changes nothing, while a `comment.updated` for one adds it; and that an event changes nothing while the comments have not been loaded yet.
+- [ ] A unit test proves that a successful fetch replaces the whole list: a comment that the cache holds but the response lacks is gone afterwards.
 - [ ] A test proves the refetch after a stream opens starts only after the stream is confirmed open.
 
 ## M11. Production packaging and documentation
