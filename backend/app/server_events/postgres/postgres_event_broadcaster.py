@@ -1,9 +1,11 @@
 import logging
 
 from app.server_events.event_broadcaster import EventBroadcaster
-from app.server_events.event_notification import decode_event_notification
+from app.server_events.event_notification import (
+    DOCUMENT_EVENTS_CHANNEL,
+    decode_event_notification,
+)
 from app.server_events.event_subscription import EventSubscription
-from app.server_events.notification_channel import DOCUMENT_EVENTS_CHANNEL
 from app.server_events.postgres.notification_event_loader import NotificationEventLoader
 from app.server_events.postgres.postgres_notification_listener import (
     PostgresNotificationListener,

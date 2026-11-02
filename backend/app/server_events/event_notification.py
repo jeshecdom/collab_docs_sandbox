@@ -1,4 +1,5 @@
-"""The payload PostgreSQL carries between server processes (spec section 12).
+"""The notification PostgreSQL carries between server processes (spec section 12): the channel
+it travels on and the payload it holds.
 
 NOTIFY payloads are limited to about 8000 bytes, so a notification names what changed by id
 only and the receiving process loads the rest.
@@ -16,6 +17,9 @@ from app.server_events.events import (
     DocumentEvent,
     EventType,
 )
+
+# The PostgreSQL channel every events-service process listens on and every publisher notifies.
+DOCUMENT_EVENTS_CHANNEL = "document_events"
 
 _TYPE_KEY = "type"
 _DOCUMENT_ID_KEY = "document_id"

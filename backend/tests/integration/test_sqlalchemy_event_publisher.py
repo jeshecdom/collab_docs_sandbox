@@ -7,8 +7,8 @@ import psycopg
 import pytest
 
 from app.repositories.unit_of_work import UnitOfWorkFactory
+from app.server_events.event_notification import DOCUMENT_EVENTS_CHANNEL
 from app.server_events.events import AccessRevoked, CommentDeleted, DocumentDeleted
-from app.server_events.notification_channel import DOCUMENT_EVENTS_CHANNEL
 from tests.database_helpers import to_libpq_conninfo
 
 NOTIFICATION_TIMEOUT_IN_SECONDS = 5

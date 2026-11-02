@@ -9,7 +9,7 @@ is harmless here because nothing else needs the loop during a request.
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -51,7 +51,7 @@ class RunningEventsService:
 
 
 @asynccontextmanager
-async def run_events_service(settings: Settings) -> AsyncIterator[RunningEventsService]:
+async def run_events_service(settings: Settings) -> AsyncGenerator[RunningEventsService]:
     application = create_events_app(settings)
     config = uvicorn.Config(
         application,

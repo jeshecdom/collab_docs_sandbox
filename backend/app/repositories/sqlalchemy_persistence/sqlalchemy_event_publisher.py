@@ -1,10 +1,12 @@
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.server_events.event_notification import encode_event_notification
+from app.server_events.event_notification import (
+    DOCUMENT_EVENTS_CHANNEL,
+    encode_event_notification,
+)
 from app.server_events.event_publisher import EventPublisher
 from app.server_events.events import DocumentEvent
-from app.server_events.notification_channel import DOCUMENT_EVENTS_CHANNEL
 
 
 class SqlAlchemyEventPublisher(EventPublisher):
