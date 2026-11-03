@@ -405,6 +405,46 @@ async def test_deleting_the_document_sends_document_deleted_and_ends_every_strea
     )
 
 
+async def test_deleting_a_document_does_not_touch_the_streams_of_other_documents(
+    api_client: FlaskClient, events_service: RunningEventsService, events_client: httpx.AsyncClient
+) -> None:
+    alice, bob, deleted_document_id = upload_shared_document(api_client)
+    other_document_id = upload_document_and_get_id(api_client, alice, "other.txt", b"Other text")
+    assert post_share(api_client, alice, other_document_id, "bob").status_code == 201
+    streams_of_deleted_document = [
+        await open_stream_after_its_opening_comment(
+            events_client, events_service, viewer, deleted_document_id
+        )
+        for viewer in (alice, bob)
+    ]
+    streams_of_other_document = [
+        await open_stream_after_its_opening_comment(
+            events_client, events_service, viewer, other_document_id
+        )
+        for viewer in (alice, bob)
+    ]
+
+    assert (
+        delete_with(api_client, alice, f"{DOCUMENTS_PATH}/{deleted_document_id}").status_code == 204
+    )
+
+    for stream in streams_of_deleted_document:
+        assert await stream.read_event() == (
+            "document.deleted",
+            {"document_id": deleted_document_id},
+        )
+        await stream.wait_until_closed_by_server()
+    # The streams of the other document are still open and have heard nothing yet: the next
+    # thing they receive is the comment below, not a deletion.
+    comment_id = post_comment_and_get_id(
+        api_client, alice, other_document_id, 0, 5, "Other", "Still here"
+    )
+    for stream in streams_of_other_document:
+        event_name, data = await stream.read_event()
+        assert (event_name, data["comment_id"]) == ("comment.created", comment_id)
+    assert events_service.count_open_subscriptions() == len(streams_of_other_document)
+
+
 async def test_revoking_access_ends_only_the_streams_of_the_revoked_user(
     api_client: FlaskClient, events_service: RunningEventsService, events_client: httpx.AsyncClient
 ) -> None:
