@@ -475,6 +475,55 @@ async def test_revoking_access_ends_only_the_streams_of_the_revoked_user(
     )
 
 
+async def test_revoking_access_to_a_document_does_not_touch_the_streams_of_other_documents(
+    api_client: FlaskClient, events_service: RunningEventsService, events_client: httpx.AsyncClient
+) -> None:
+    """Bob loses access to the first document only, so his stream on the second one, which is
+    still shared with him, must stay open, and so must the streams of the owner."""
+    alice, bob, revoked_document_id = upload_shared_document(api_client)
+    other_document_id = upload_document_and_get_id(api_client, alice, "other.txt", b"Other text")
+    assert post_share(api_client, alice, other_document_id, "bob").status_code == 201
+    owner_stream_of_revoked_document = await open_stream_after_its_opening_comment(
+        events_client, events_service, alice, revoked_document_id
+    )
+    bob_stream_of_revoked_document = await open_stream_after_its_opening_comment(
+        events_client, events_service, bob, revoked_document_id
+    )
+    owner_stream_of_other_document = await open_stream_after_its_opening_comment(
+        events_client, events_service, alice, other_document_id
+    )
+    bob_stream_of_other_document = await open_stream_after_its_opening_comment(
+        events_client, events_service, bob, other_document_id
+    )
+
+    revoke_response = delete_with(
+        api_client, alice, f"{DOCUMENTS_PATH}/{revoked_document_id}/shares/{bob.user_id}"
+    )
+
+    assert revoke_response.status_code == 204
+    assert await bob_stream_of_revoked_document.read_event() == (
+        "access.revoked",
+        {"document_id": revoked_document_id},
+    )
+    await bob_stream_of_revoked_document.wait_until_closed_by_server()
+    # The three other streams are still open and have heard nothing: the next thing each of
+    # them receives is the comment posted on its own document, not a revocation.
+    comment_on_revoked_document = post_comment_and_get_id(
+        api_client, alice, revoked_document_id, 0, 5, "Hello", "Owner only now"
+    )
+    comment_on_other_document = post_comment_and_get_id(
+        api_client, alice, other_document_id, 0, 5, "Other", "Both still see this"
+    )
+    for stream, comment_id in (
+        (owner_stream_of_revoked_document, comment_on_revoked_document),
+        (owner_stream_of_other_document, comment_on_other_document),
+        (bob_stream_of_other_document, comment_on_other_document),
+    ):
+        event_name, data = await stream.read_event()
+        assert (event_name, data["comment_id"]) == ("comment.created", comment_id)
+    assert events_service.count_open_subscriptions() == 3
+
+
 async def test_a_revoked_collaborator_cannot_open_a_new_stream(
     api_client: FlaskClient, events_service: RunningEventsService, events_client: httpx.AsyncClient
 ) -> None:
