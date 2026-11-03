@@ -65,8 +65,6 @@ async def test_the_owner_opens_an_event_stream(
 
     stream = await open_event_stream(events_client, events_service, alice, document_id)
 
-    assert stream.headers["content-type"].startswith("text/event-stream")
-    assert stream.headers["cache-control"] == "no-cache"
     assert await stream.read_frame() == STREAM_OPENED_FRAME
 
 
@@ -78,6 +76,20 @@ async def test_a_collaborator_opens_an_event_stream(
     stream = await open_event_stream(events_client, events_service, bob, document_id)
 
     assert await stream.read_frame() == STREAM_OPENED_FRAME
+
+
+async def test_the_response_declares_an_event_stream_that_nothing_may_cache_or_buffer(
+    api_client: FlaskClient, events_service: RunningEventsService, events_client: httpx.AsyncClient
+) -> None:
+    """Over real HTTP, to show the headers survive the server. The same headers are checked on
+    the response object in `test_server_sent_events.py`."""
+    alice, _, document_id = upload_shared_document(api_client)
+
+    stream = await open_event_stream(events_client, events_service, alice, document_id)
+
+    assert stream.headers["content-type"].startswith("text/event-stream")
+    assert stream.headers["cache-control"] == "no-cache"
+    assert stream.headers["x-accel-buffering"] == "no"
 
 
 async def test_a_request_without_a_token_gets_401_missing_token(
